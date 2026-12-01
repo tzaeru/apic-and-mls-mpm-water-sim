@@ -1,0 +1,1521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="An APIC water solver with a pressure projection, running in WebGL2 shaders. Pour water, stir it, drop objects in, and watch two vessels level out under a wall.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23080808'/%3E%3Cpath d='M3 12h26M3 17h26M3 22h26M3 27h26' stroke='%23b9b9b9' stroke-width='1.6'/%3E%3Cpath d='M3 8h26' stroke='%23ececec' stroke-width='2.4'/%3E%3C/svg%3E">
+<title>Chained Water Demo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one column. The tank is the page: tools above it, its numbers under it, notes after.
+   Dark is the game's negative (greys on a black void); light is its print (inks on paper). */
+:root {
+  color-scheme: dark;
+  --page: #080808; --panel: #131313; --fg: #dedede; --muted: #8c8c8c; --rule: #2b2b2b;
+  --accent: #ececec; --accent-fg: #080808;
+  --void: #080808; --water: #121212; --line-deep: #5f5f5f; --line-near: #b9b9b9; --surface: #d7d7d7;
+  --key: #080808; --ball: #cdcdcd; --crate: #a4a4a4; --plank: #8a8a8a; --weight: #646464;
+  --wall: #1b1b1b; --wall-line: #a8a8a8; --dot-slow: #6a6a6a; --dot-fast: #f2f2f2;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --page: #efe7d4; --panel: #e5dbc2; --fg: #141414; --muted: #68645c; --rule: #cdc2a6;
+    --accent: #c93a20; --accent-fg: #fff7ea;
+    --void: #efe7d4; --water: #1c2a72; --line-deep: #2f45b5; --line-near: #93a8ea; --surface: #13857f;
+    --key: #141414; --ball: #e4472b; --crate: #f2ae1c; --plank: #7c4b27; --weight: #3a3030;
+    --wall: #8b3424; --wall-line: #141414; --dot-slow: #2f45b5; --dot-fast: #e4472b;
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #efe7d4; --panel: #e5dbc2; --fg: #141414; --muted: #68645c; --rule: #cdc2a6;
+  --accent: #c93a20; --accent-fg: #fff7ea;
+  --void: #efe7d4; --water: #1c2a72; --line-deep: #2f45b5; --line-near: #93a8ea; --surface: #13857f;
+  --key: #141414; --ball: #e4472b; --crate: #f2ae1c; --plank: #7c4b27; --weight: #3a3030;
+  --wall: #8b3424; --wall-line: #141414; --dot-slow: #2f45b5; --dot-fast: #e4472b;
+}
+body {
+  background: var(--page); color: var(--fg); font: 400 15px/1.5 var(--sans);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 28px 56px; display: flex; flex-direction: column; gap: 14px; }
+h1 { font: 600 clamp(22px, 3.2vw, 30px)/1.15 var(--sans); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+h2 { font: 600 12px/1.3 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+.head { display: flex; flex-direction: column; gap: 6px; }
+.lede { margin: 0; max-width: 68ch; color: var(--muted); }
+.bar, .opts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button, select {
+  font: 500 13px/1 var(--sans); color: var(--fg); background: transparent;
+  border: 1px solid var(--rule); border-radius: 3px; padding: 8px 11px; cursor: pointer;
+}
+select { padding-right: 8px; }
+button:hover, select:hover { border-color: var(--muted); }
+button:focus-visible, select:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.tool kbd { font: 400 11px/1 var(--mono); opacity: 0.6; margin-left: 6px; }
+.sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
+.opts label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.tank { position: relative; width: 100%; max-width: 100%; aspect-ratio: 960 / 528; background: var(--void); border: 1px solid var(--rule); }
+.tank canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.fail[hidden] { display: none; }
+.fail { position: absolute; inset: 0; margin: 0; padding: 24px; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--fg); }
+.read { display: flex; flex-wrap: wrap; gap: 4px 22px; font: 400 12px/1.5 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 18px; }
+.read b { font-weight: 500; color: var(--fg); }
+.hint { margin: 0; font-size: 13px; color: var(--muted); max-width: 80ch; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 28px 40px; margin-top: 18px; padding-top: 22px; border-top: 1px solid var(--rule); }
+.notes > div { min-width: 0; }
+.notes ol, .notes ul { margin: 0 0 18px; padding-left: 20px; max-width: 62ch; }
+.notes li { margin: 0 0 5px; }
+.notes li::marker { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+code { font: 400 0.92em var(--mono); }
+@media (max-width: 520px) { .tool kbd { display: none; } .sep { display: none; } }
+</style>
+
+<style>html, body { margin: 0; }</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <h1>Chained water, on the GPU</h1>
+    <p class="lede">The game's water solver moved from the CPU into WebGL2 shaders: the same steps and constants, on a finer grid with many more particles. Pull the water around, pour more in, drop things into it.</p>
+  </header>
+
+  <div class="bar" role="toolbar" aria-label="Tools">
+    <button class="tool" data-tool="pull" aria-pressed="true">Pull<kbd>1</kbd></button>
+    <button class="tool" data-tool="pour" aria-pressed="false">Pour<kbd>2</kbd></button>
+    <button class="tool" data-tool="drain" aria-pressed="false">Drain<kbd>3</kbd></button>
+    <span class="sep"></span>
+    <button class="tool" data-tool="ball" aria-pressed="false">Ball<kbd>4</kbd></button>
+    <button class="tool" data-tool="crate" aria-pressed="false">Crate<kbd>5</kbd></button>
+    <button class="tool" data-tool="plank" aria-pressed="false">Plank<kbd>6</kbd></button>
+    <button class="tool" data-tool="weight" aria-pressed="false">Weight<kbd>7</kbd></button>
+  </div>
+
+  <div class="tank">
+    <canvas id="tank" tabindex="0" aria-label="Water tank. Drag to pull the water or an object."></canvas>
+    <p class="fail" id="fail" hidden></p>
+  </div>
+
+  <div class="read" id="read"></div>
+
+  <div class="opts">
+    <label>Scene
+      <select id="scene">
+        <option value="vessels">Communicating vessels</option>
+        <option value="pool">Pool</option>
+        <option value="dam">Dam break</option>
+        <option value="basin">Basin and lip</option>
+        <option value="empty">Empty tank</option>
+      </select>
+    </label>
+    <label>Grid
+      <select id="grid">
+        <option value="game">8 px cells, as in the game</option>
+        <option value="fine" selected>4 px cells</option>
+        <option value="finest">3 px cells</option>
+      </select>
+    </label>
+    <label>View
+      <select id="view">
+        <option value="0">Water</option>
+        <option value="1">Particles</option>
+        <option value="2">Pressure</option>
+        <option value="3">Velocity</option>
+      </select>
+    </label>
+    <button id="pause" aria-pressed="false">Pause</button>
+    <button id="reset">Reset</button>
+  </div>
+
+  <p class="hint"><span id="hint"></span> <span id="note"></span></p>
+
+  <section class="notes" aria-label="How it works">
+    <div>
+      <h2>One substep, all in shaders</h2>
+      <ol>
+        <li>Particles splat mass and momentum onto the grid with a quadratic B-spline (the APIC transfer), as additive point sprites.</li>
+        <li>Grid nodes take gravity and the pull of the pointer. Nodes in the shell around a loose object trade drag with it; nodes in the skin of a wall or an object have their normal velocity set.</li>
+        <li>Each node's divergence is measured, with a small target that restores the rest density.</li>
+        <li>Eight red-black Gauss–Seidel sweeps solve for pressure, warm-started from the last substep and kept at zero or above.</li>
+        <li>The pressure gradient is taken off the velocities. Wall nodes copy the water beside them.</li>
+        <li>Particles read velocity and its gradient back, move, shift apart where packed too tight, and leave any solid they ran into by the mirror image of the way in.</li>
+      </ol>
+    </div>
+    <div>
+      <h2>Same as the game</h2>
+      <ul>
+        <li>No equation of state: the pressure solve alone keeps the water incompressible.</li>
+        <li>The constants: 8 sweeps, 0.3 % grid damping and 10 % affine damping per 1/240 s, 5 % volume correction, the separation shift.</li>
+        <li>A 120 Hz tick, split so nothing crosses more than 0.8 of a cell in a substep.</li>
+        <li>Solids: closed in the pressure solve a cell in, with the skin layer kept. A floater only slows the water in its skin, a sinker trades momentum with it. Buoyancy is Archimedes row by row, through the added mass.</li>
+      </ul>
+      <h2>Different here</h2>
+      <ul>
+        <li>Objects feel the water a frame or two late: their buoyancy and drag are worked out on the CPU from a read-back of the grid.</li>
+        <li>Left out: the sideways push of a difference in level across an object, the slowing of a sinker by the water it shoves aside, chains, and the game's care for cracks between solids.</li>
+        <li>The objects themselves run on a small impulse solver, not the game's XPBD.</li>
+        <li>No exact replay: a GPU's arithmetic is not the same on every machine.</li>
+        <li>The finer grids run more substeps a tick to hold the same speed limit.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+'use strict';
+
+// ───────────────────────── constants (crates/fluid/src/sim.rs) ─────────────────────────
+const WORLD_W = 960, WORLD_H = 528;        // fluid space, px, y down (400 px = 1 world unit)
+const GRAVITY = 980;                       // px/s²  (2.45 wu/s²)
+const TICK = 1 / 120;                      // the game's physics tick
+const RHO0 = 1;                            // water density, mass per px² (objects are relative to it)
+const MAXB = 16;                           // objects the shaders know about
+const PROJ_ITERS = 8;
+const PRESETS = {                          // dx px, substeps per tick, particle texture
+  game:   { dx: 8, sub: 2, pw: 512,  ph: 128 },
+  fine:   { dx: 4, sub: 4, pw: 512,  ph: 512 },
+  finest: { dx: 3, sub: 6, pw: 1024, ph: 512 },
+};
+const KINDS = {
+  ball:   { type: 0, r: 15, density: 0.42, kind: 0 },
+  crate:  { type: 1, hx: 17, hy: 17, density: 0.5, kind: 1 },
+  plank:  { type: 1, hx: 52, hy: 7, density: 0.55, kind: 2 },
+  weight: { type: 0, r: 13, density: 3.2, kind: 3 },
+};
+const NOTES = {
+  vessels: 'Pour water into one side: the pressure under the wall evens out the two levels.',
+  dam: 'A column of water let go.',
+  basin: 'A basin on a ledge. Fill it until it spills over the lip.',
+};
+const HINTS = {
+  pull: 'Drag an object to move it through the water, or drag the water itself to stir it.',
+  pour: 'Hold to pour water at the pointer.',
+  drain: 'Hold to remove water at the pointer. Click an object to remove it.',
+  ball: 'Click to drop a ball. It floats high.',
+  crate: 'Click to drop a crate. It floats half under.',
+  plank: 'Click to drop a plank. It rights itself on the surface.',
+  weight: 'Click to drop a weight. It sinks and raises a wave.',
+};
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('tank');
+const fail = (msg) => { const f = $('fail'); f.textContent = msg; f.hidden = false; canvas.hidden = true; };
+
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl) { fail('This demo needs WebGL2, which this browser or device does not offer.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This GPU cannot render to float textures, which the solver needs.'); return; }
+if (!gl.getExtension('EXT_float_blend')) { fail('This GPU cannot blend into 32-bit float textures, which the particle-to-grid step needs.'); return; }
+
+// ───────────────────────── shaders ─────────────────────────
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+`;
+const COMMON = HEAD + `
+#define MAXB ${MAXB}
+uniform float uDx; uniform ivec2 uN; uniform vec2 uWorld; uniform int uNB;
+uniform vec4 uBpos[MAXB];    // x, y, cos, sin
+uniform vec4 uBshape[MAXB];  // half x, half y, radius, type (0 circle, 1 box)
+uniform vec4 uBvel[MAXB];    // vx, vy, omega, look
+uniform vec4 uBdyn[MAXB];    // 1/mass, 1/inertia, mode (0 wall, 1 floater, 2 sinker), drag deadband
+uniform float uMinMass; uniform float uRho0;
+// Integral of the quadratic B-spline from -1.5 to s: the share of a node's kernel on the
+// open side of a straight boundary s cells away.
+float kernelCdf(float s) {
+  if (s <= -1.5) return 0.0;
+  if (s <= -0.5) { float t = s + 1.5; return t * t * t / 6.0; }
+  if (s <= 0.5) return 0.5 + 0.75 * s - s * s * s / 3.0;
+  if (s < 1.5) { float t = 1.5 - s; return 1.0 - t * t * t / 6.0; }
+  return 1.0;
+}
+float bspline(float q) {
+  q = abs(q);
+  if (q < 0.5) return 0.75 - q * q;
+  if (q < 1.5) { float t = 1.5 - q; return 0.5 * t * t; }
+  return 0.0;
+}
+// Particles are kept two cells inside the domain. Nodes on that line have no wall-normal
+// velocity; nodes a cell beyond it are closed in the pressure solve.
+bool closedWall(ivec2 ij) { return ij.x <= 1 || ij.x >= uN.x - 2 || ij.y <= 1 || ij.y >= uN.y - 2; }
+bool borderNode(ivec2 ij) { return ij.x < 1 || ij.y < 1 || ij.x >= uN.x - 1 || ij.y >= uN.y - 1; }
+vec2 wallVel(vec2 v, ivec2 ij) {
+  if (ij.x <= 2 || ij.x >= uN.x - 3) v.x = 0.0;
+  if (ij.y <= 2 || ij.y >= uN.y - 3) v.y = 0.0;
+  return v;
+}
+float domainCoverage(vec2 x) {
+  vec2 lo = vec2(2.0 * uDx), hi = uWorld - lo;
+  return kernelCdf((x.x - lo.x) / uDx) * kernelCdf((hi.x - x.x) / uDx)
+       * kernelCdf((x.y - lo.y) / uDx) * kernelCdf((hi.y - x.y) / uDx);
+}
+float sdBody(int i, vec2 p, out vec2 n) {
+  vec4 P = uBpos[i]; vec4 S = uBshape[i];
+  vec2 d = p - P.xy;
+  if (S.w < 0.5) {
+    float l = length(d);
+    n = l > 1e-6 ? d / l : vec2(0.0, -1.0);
+    return l - S.z;
+  }
+  vec2 q = vec2(d.x * P.z + d.y * P.w, -d.x * P.w + d.y * P.z);
+  vec2 a = abs(q) - S.xy;
+  vec2 sg = vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+  vec2 g; float sd;
+  if (a.x > 0.0 && a.y > 0.0) { sd = length(a); g = a / sd * sg; }
+  else if (a.x > a.y) { sd = a.x; g = vec2(sg.x, 0.0); }
+  else { sd = a.y; g = vec2(0.0, sg.y); }
+  n = vec2(g.x * P.z - g.y * P.w, g.x * P.w + g.y * P.z);
+  return sd;
+}
+bool wallZone(ivec2 ij) { return ij.x <= 2 || ij.x >= uN.x - 3 || ij.y <= 2 || ij.y >= uN.y - 3; }
+vec2 bodyVel(int i, vec2 r) { return uBvel[i].xy + uBvel[i].z * vec2(-r.y, r.x); }
+// Share of the kernel of the node at x that lies outside object i. A box is the
+// intersection of its faces' half-planes; a circle is sampled.
+float bodyShare(int i, vec2 x) {
+  vec4 P = uBpos[i]; vec4 S = uBshape[i];
+  if (S.w < 0.5) {
+    float h = uDx / 3.0, s = 0.0;
+    float wt[9];
+    for (int a = 0; a < 9; a++) wt[a] = kernelCdf(-1.5 + float(a + 1) / 3.0) - kernelCdf(-1.5 + float(a) / 3.0);
+    for (int b = 0; b < 9; b++) for (int a = 0; a < 9; a++) {
+      vec2 p = x + vec2((float(a) + 0.5) * h - 1.5 * uDx, (float(b) + 0.5) * h - 1.5 * uDx);
+      s += wt[a] * wt[b] * clamp(0.5 + (length(p - P.xy) - S.z) / h, 0.0, 1.0);
+    }
+    return s;
+  }
+  vec2 d = x - P.xy; vec2 q = vec2(d.x * P.z + d.y * P.w, -d.x * P.w + d.y * P.z);
+  float inside = (1.0 - kernelCdf((q.x - S.x) / uDx)) * (1.0 - kernelCdf((-q.x - S.x) / uDx))
+               * (1.0 - kernelCdf((q.y - S.y) / uDx)) * (1.0 - kernelCdf((-q.y - S.y) / uDx));
+  return 1.0 - inside;
+}
+// Normal velocity of the fluid-carrying nodes in an object's skin (inside it, and half a
+// cell out). A wall pins it. A sinker and the node exchange an inelastic impulse. A floater
+// only slows the node towards its own normal velocity, never speeds it up: its own motion
+// moves water through the drag alone.
+vec2 enforceBands(vec2 v, vec2 x, ivec2 ij, float m, bool inWall) {
+  bool domOpen = !closedWall(ij);
+  for (int i = 0; i < MAXB; i++) {
+    if (i >= uNB) break;
+    vec2 n; float phi = sdBody(i, x, n);
+    if (phi >= 0.55 * uDx) continue;
+    float mode = uBdyn[i].z;
+    if (mode > 0.5 && !(domOpen && !inWall)) continue;
+    vec2 r = x - uBpos[i].xy;
+    float water = dot(v, n), solid = dot(bodyVel(i, r), n);
+    if (mode > 1.5) {
+      float rn = r.x * n.y - r.y * n.x;
+      v += (solid - water) / (1.0 / m + uBdyn[i].x + uBdyn[i].y * rn * rn) / m * n;
+    } else {
+      float target = mode < 0.5 ? solid : (water * solid <= 0.0 ? 0.0 : (abs(water) < abs(solid) ? water : solid));
+      v += (target - water) * n;
+    }
+  }
+  return v;
+}
+`;
+
+const VS_TRI = `#version 300 es
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// Particle to grid: one point sprite per particle over its 3×3 node block. The sprite is a
+// texel wider than the block; the kernel is zero there.
+const VS_P2G = HEAD + `
+uniform sampler2D uPart; uniform sampler2D uAff; uniform int uPW;
+uniform float uDx; uniform ivec2 uN;
+flat out vec4 vP; flat out vec4 vC;
+void main() {
+  ivec2 t = ivec2(gl_VertexID % uPW, gl_VertexID / uPW);
+  vP = texelFetch(uPart, t, 0); vC = texelFetch(uAff, t, 0);
+  if (vP.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; return; }
+  vec2 c = floor(vP.xy / uDx - 0.5) + 1.0;
+  gl_Position = vec4((c + 0.5) / vec2(uN) * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = 4.0;
+}`;
+const FS_P2G = HEAD + `
+uniform float uDx; uniform float uMass;
+flat in vec4 vP; flat in vec4 vC;
+float bspline(float q) { q = abs(q); if (q < 0.5) return 0.75 - q * q; if (q < 1.5) { float t = 1.5 - q; return 0.5 * t * t; } return 0.0; }
+out vec4 o;
+void main() {
+  vec2 d = floor(gl_FragCoord.xy) * uDx - vP.xy;      // node − particle
+  float w = bspline(d.x / uDx) * bspline(d.y / uDx);
+  if (w <= 0.0) discard;
+  vec2 mom = uMass * (vP.zw + vC.xy * d.x + vC.zw * d.y);
+  o = vec4(w * uMass, w * mom, w);
+}`;
+
+const MIN_COVERAGE = '0.45', CONTRACT_COVERAGE = '0.9', VOLUME_DEADBAND = '0.03', DENSITY_SHIFT_DEADBAND = '0.05', SURFACE_GAP = '0.01';
+const DRAG_COEFF = 0.2, DRAG_LINEAR_SPEED = 40;   // crates/fluid/src/coupling.rs
+
+// Normalize, pointer pull, drag, gravity, damping, speed limit, walls, objects; density error.
+const FS_FORCES = COMMON + `
+uniform sampler2D uRaw;
+uniform float uDt, uGravity, uDamp, uMaxVel;
+uniform vec4 uStir; uniform vec2 uStirVel;     // x, y, radius, rate (0 = off)
+layout(location = 0) out vec4 oVel;            // vx, vy, mass, open
+layout(location = 1) out vec4 oInfo;           // density error, measured, coverage, flags (1 near an object, 2 in a wall)
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 raw = texelFetch(uRaw, ij, 0);
+  float m = raw.x;
+  vec2 v = m > 1e-10 ? raw.yz / m : vec2(0.0);
+  vec2 x = vec2(ij) * uDx;
+  bool has = m >= uMinMass;
+  // Objects: which nodes they close, and the kernel share they leave open.
+  // A node a cell or more inside is closed. The layer just inside the surface holds most
+  // of the mass of the water resting there, so it stays in the solve, unless it meets
+  // another object or the tank's wall: a seam would be a channel the water drains through.
+  int inside = 0; bool deep = false, tight = false, seam = false, crack = false, inWall = false, have = false, near = false;
+  vec2 firstN = vec2(0.0); float firstPhi = 0.0, firstSeam = 0.0, share = 1.0;
+  for (int i = 0; i < MAXB; i++) {
+    if (i >= uNB) break;
+    vec2 n; float phi = sdBody(i, x, n);
+    if (phi >= 1.5 * uDx) continue;
+    near = true;
+    share *= bodyShare(i, x);
+    if (phi >= uDx) continue;
+    bool wall = uBdyn[i].z < 0.5;
+    float sm = (wall ? 0.5 : 0.25) * uDx;
+    if (!have) { have = true; firstN = n; firstPhi = phi; firstSeam = sm; }
+    else if (dot(n, firstN) < -0.5) {
+      seam = seam || (phi < 0.0 && firstPhi < 2.0 * firstSeam) || (firstPhi < 0.0 && phi < 2.0 * sm);
+      crack = crack || (phi < sm && firstPhi < firstSeam);
+    }
+    tight = tight || phi < sm;
+    if (phi < 0.0) { inside++; inWall = inWall || wall; deep = deep || phi <= -uDx; }
+  }
+  bool atWall = wallZone(ij);
+  bool solid = inside > 0 ? (deep || inside >= 2 || seam || atWall || !has) : (crack || (tight && atWall));
+  bool open = !closedWall(ij) && !solid;
+  if (m > 1e-10) {
+    if (uStir.w > 0.0) {
+      vec2 q = x - uStir.xy;
+      v += (uStirVel - v) * min(1.0, uStir.w * uDt) * exp(-dot(q, q) / (uStir.z * uStir.z));
+    }
+    // Drag: every open node in the shell around a loose object exchanges an impulse with
+    // it along their relative velocity, quadratic in the speed and integrated implicitly.
+    if (near && open && has) {
+      for (int i = 0; i < MAXB; i++) {
+        if (i >= uNB) break;
+        if (uBdyn[i].z < 0.5) continue;
+        vec2 n; float phi = sdBody(i, x, n);
+        if (phi < 0.55 * uDx || phi >= 1.5 * uDx) continue;
+        vec2 r = x - uBpos[i].xy;
+        vec2 u = v - bodyVel(i, r);
+        float speed = length(u);
+        float excess = speed - uBdyn[i].w;
+        if (speed < 1e-6 || excess <= 0.0) continue;
+        vec2 d = u / speed;
+        float rd = r.x * d.y - r.y * d.x;
+        float w = 1.0 / m + uBdyn[i].x + uBdyn[i].y * rd * rd;
+        float k = ${DRAG_COEFF.toFixed(3)} / uDx * m * (excess + ${DRAG_LINEAR_SPEED.toFixed(1)}) * uDt;
+        v -= d * (k * excess / (1.0 + k * w) / m);
+      }
+    }
+    // Closed nodes get no pressure support, so no gravity either.
+    if (open) v.y += uGravity * uDt;
+    v *= uDamp;
+    float s2 = dot(v, v);
+    if (s2 > uMaxVel * uMaxVel) v *= uMaxVel / sqrt(s2);
+    v = wallVel(v, ij);
+  }
+  if (near && has) v = enforceBands(v, x, ij, m, inWall);
+  float cov = domainCoverage(x) * share;
+  bool measured = has && open && cov >= ${MIN_COVERAGE};
+  float e = measured ? m / (uDx * uDx * uRho0 * max(cov, 1e-6)) - 1.0 : 0.0;
+  oVel = vec4(v, m, open ? 1.0 : 0.0);
+  oInfo = vec4(e, measured ? 1.0 : 0.0, cov, (near ? 1.0 : 0.0) + (inWall ? 2.0 : 0.0));
+}`;
+
+// Right-hand side of the pressure solve, with the volume-correcting divergence target.
+const FS_RHS = COMMON + `
+uniform sampler2D uVel, uInfo, uPrevP;
+uniform float uDt, uVolCorr;
+out vec4 o;                                    // p, rhs, 1/open neighbours, open
+vec4 V(ivec2 p) { return texelFetch(uVel, clamp(p, ivec2(0), uN - 1), 0); }
+vec4 I(ivec2 p) { return texelFetch(uInfo, clamp(p, ivec2(0), uN - 1), 0); }
+// At least three nodes deep in every direction (up to a closed node).
+bool submerged(ivec2 ij) {
+  for (int k = 0; k < 4; k++) {
+    ivec2 d = k == 0 ? ivec2(1, 0) : k == 1 ? ivec2(-1, 0) : k == 2 ? ivec2(0, 1) : ivec2(0, -1);
+    ivec2 p = ij;
+    for (int s = 0; s < 3; s++) {
+      p += d; vec4 q = V(p);
+      if (q.w == 0.0) break;
+      if (q.z < uMinMass) return false;
+    }
+  }
+  return true;
+}
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 c = V(ij);
+  if (borderNode(ij) || c.z < uMinMass || c.w == 0.0) { o = vec4(0.0, 0.0, 0.0, c.w); return; }
+  vec4 r = V(ij + ivec2(1, 0)), l = V(ij - ivec2(1, 0)), d = V(ij + ivec2(0, 1)), u = V(ij - ivec2(0, 1));
+  // Air neighbours take this node's velocity, so a free surface carries no divergence.
+  float rx = (r.z < uMinMass && r.w > 0.0) ? c.x : r.x;
+  float lx = (l.z < uMinMass && l.w > 0.0) ? c.x : l.x;
+  float dy = (d.z < uMinMass && d.w > 0.0) ? c.y : d.y;
+  float uy = (u.z < uMinMass && u.w > 0.0) ? c.y : u.y;
+  float div = (rx - lx + dy - uy) * 0.5 / uDx;
+  float target = 0.0;
+  vec4 inf = I(ij);
+  if (inf.y > 0.0) {
+    float sum = 0.0, wt = 0.0;
+    for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
+      float w = (a == 0 ? 2.0 : 1.0) * (b == 0 ? 2.0 : 1.0);
+      vec4 q = I(ij + ivec2(a, b));
+      sum += w * q.x; wt += w * q.y;
+    }
+    float e = sum / wt;
+    if (e > ${VOLUME_DEADBAND}) e -= ${VOLUME_DEADBAND};
+    else if (e < -${VOLUME_DEADBAND} && inf.z >= ${CONTRACT_COVERAGE} && submerged(ij)) e += ${VOLUME_DEADBAND};
+    else e = 0.0;
+    target = uVolCorr * clamp(e, -0.5, 0.5) / uDt;
+  }
+  float nOpen = r.w + l.w + d.w + u.w;
+  o = vec4(texelFetch(uPrevP, ij, 0).x, -uDx * uDx / uDt * (div - target), nOpen > 0.0 ? 1.0 / nOpen : 0.0, c.w);
+}`;
+
+// One colour of a red-black Gauss–Seidel sweep.
+const FS_SWEEP = HEAD + `
+uniform sampler2D uP; uniform int uColour;
+out vec4 o;
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uP, ij, 0);
+  if (((ij.x + ij.y + uColour) & 1) != 0 || c.z == 0.0) { o = c; return; }
+  vec4 r = texelFetch(uP, ij + ivec2(1, 0), 0), l = texelFetch(uP, ij - ivec2(1, 0), 0);
+  vec4 d = texelFetch(uP, ij + ivec2(0, 1), 0), u = texelFetch(uP, ij - ivec2(0, 1), 0);
+  float sum = r.w * r.x + l.w * l.x + d.w * d.x + u.w * u.x;
+  o = vec4(max(0.0, (sum + c.y) * c.z), c.yzw);   // no tension: p >= 0
+}`;
+
+const FS_GRAD = COMMON + `
+uniform sampler2D uVel, uP; uniform float uDt;
+out vec4 o;
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uVel, ij, 0);
+  if (borderNode(ij) || c.z < uMinMass || c.w == 0.0) { o = c; return; }
+  float pk = texelFetch(uP, ij, 0).x;
+  vec4 r = texelFetch(uP, ij + ivec2(1, 0), 0), l = texelFetch(uP, ij - ivec2(1, 0), 0);
+  vec4 d = texelFetch(uP, ij + ivec2(0, 1), 0), u = texelFetch(uP, ij - ivec2(0, 1), 0);
+  vec2 grad = vec2((r.w > 0.0 ? r.x : pk) - (l.w > 0.0 ? l.x : pk),
+                   (d.w > 0.0 ? d.x : pk) - (u.w > 0.0 ? u.x : pk)) * 0.5 / uDx;
+  o = vec4(wallVel(c.xy - uDt * grad, ij), c.zw);
+}`;
+
+// Closed nodes take the water beside them (free slip), objects set their skin again, and
+// the over-density for the separation shift is worked out.
+const FS_POST = COMMON + `
+uniform sampler2D uVel, uInfo;
+out vec4 o;                                    // vx, vy, over-density, mass
+float overOf(float m) { return max(0.0, m / (uDx * uDx * uRho0) - (1.0 + ${DENSITY_SHIFT_DEADBAND})); }
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uVel, ij, 0);
+  vec2 v = c.xy;
+  float over = c.z > 1e-10 ? overOf(c.z) : 0.0;
+  if (!borderNode(ij) && c.w == 0.0) {
+    float ms = 0.0, os = 0.0, cnt = 0.0; vec2 ps = vec2(0.0);
+    for (int k = 0; k < 4; k++) {
+      ivec2 d = k == 0 ? ivec2(1, 0) : k == 1 ? ivec2(-1, 0) : k == 2 ? ivec2(0, 1) : ivec2(0, -1);
+      vec4 q = texelFetch(uVel, ij + d, 0);
+      if (q.w > 0.0 && q.z >= uMinMass) { ms += q.z; ps += q.z * q.xy; os += overOf(q.z); cnt += 1.0; }
+    }
+    if (c.z >= uMinMass) { if (ms > 0.0) v = ps / ms; v = wallVel(v, ij); }
+    if (cnt > 0.0) over = os / cnt;
+  }
+  float flags = texelFetch(uInfo, ij, 0).w;
+  if (flags > 0.5 && c.z >= uMinMass) v = enforceBands(v, vec2(ij) * uDx, ij, c.z, flags > 1.5);
+  o = vec4(v, over, c.z);
+}`;
+
+// Grid to particle, advection, separation shift, objects, pouring and draining.
+const FS_G2P = COMMON + `
+uniform sampler2D uPart, uAff, uGather;
+uniform float uDt, uMaxVel, uAffScale, uShift;
+uniform uint uSeed;
+uniform vec4 uEmit; uniform vec2 uEmitVel;     // x, y, radius, chance per unused slot
+uniform vec4 uErase;                           // x, y, radius, on
+layout(location = 0) out vec4 oP;              // x, y, vx, vy   (x < 0: unused slot)
+layout(location = 1) out vec4 oC;              // affine matrix, columns
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+float rnd(uint a) { return float(pcg(a) >> 8u) / 16777216.0; }
+int insideBody(vec2 p) {
+  for (int i = 0; i < MAXB; i++) {
+    if (i >= uNB) break;
+    vec2 n; if (sdBody(i, p, n) < 0.0) return i;
+  }
+  return -1;
+}
+// A particle that was 'depth' inside lands that far outside: a mirror keeps particles
+// that ran in together apart, where a projection onto the face would stack them.
+float exitOffset(float depth) {
+  float d = max(depth, 0.0);
+  return ${SURFACE_GAP} + min(d, uDx) + 0.1 * max(d - uDx, 0.0);
+}
+bool inBounds(vec2 q, vec2 lo, vec2 hi) { return all(greaterThanEqual(q, lo - 1e-3)) && all(lessThanEqual(q, hi + 1e-3)); }
+// Where a point inside object k leaves it: the nearest exit that stays inside the tank.
+vec2 exitPoint(int k, vec2 p, vec2 lo, vec2 hi, inout vec2 n) {
+  vec4 P = uBpos[k]; vec4 S = uBshape[k];
+  vec2 d = p - P.xy;
+  if (S.w < 0.5) {
+    float len = length(d);
+    n = len > 1e-6 ? d / len : vec2(0.0, -1.0);
+    vec2 q = P.xy + (S.z + exitOffset(S.z - len)) * n;
+    if (inBounds(q, lo, hi)) return q;
+    if (q.y < lo.y - 1e-3 || q.y > hi.y + 1e-3) {
+      float hf = sqrt(max(S.z * S.z - d.y * d.y, 0.0));
+      float o = hf + exitOffset(hf - abs(d.x));
+      q = vec2(P.x + (d.x < 0.0 ? -o : o), p.y);
+    } else {
+      float hf = sqrt(max(S.z * S.z - d.x * d.x, 0.0));
+      float o = hf + exitOffset(hf - abs(d.y));
+      q = vec2(p.x, P.y + (d.y < 0.0 ? -o : o));
+    }
+    vec2 nn = q - P.xy; float l = length(nn);
+    if (l > 1e-6) n = nn / l;
+    return q;
+  }
+  vec2 ql = vec2(d.x * P.z + d.y * P.w, -d.x * P.w + d.y * P.z);
+  float bestD = 1e9, nearD = 1e9; vec2 bestQ = p, nearQ = p, bestN = n, nearN = n;
+  for (int f = 0; f < 4; f++) {
+    vec2 nl = f == 0 ? vec2(1.0, 0.0) : f == 1 ? vec2(-1.0, 0.0) : f == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+    float depth = (f < 2 ? S.x : S.y) - dot(ql, nl);
+    vec2 nw = vec2(nl.x * P.z - nl.y * P.w, nl.x * P.w + nl.y * P.z);
+    vec2 q = p + (depth + exitOffset(depth)) * nw;
+    if (depth < nearD) { nearD = depth; nearQ = q; nearN = nw; }
+    if (inBounds(q, lo, hi) && depth < bestD) { bestD = depth; bestQ = q; bestN = nw; }
+  }
+  if (bestD < 1e8) { n = bestN; return bestQ; }
+  n = nearN; return nearQ;
+}
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec4 p = texelFetch(uPart, t, 0);
+  vec2 lo = vec2(2.0 * uDx), hi = uWorld - lo;
+  if (p.x < 0.0) {
+    oP = p; oC = vec4(0.0);
+    if (uEmit.w > 0.0) {
+      uint id = pcg(uint(t.x) + uint(t.y) * 4096u) ^ (uSeed * 2654435769u);
+      if (rnd(id) < uEmit.w) {
+        float a = 6.2831853 * rnd(id + 1u);
+        vec2 pos = clamp(uEmit.xy + uEmit.z * sqrt(rnd(id + 2u)) * vec2(cos(a), sin(a)), lo, hi);
+        if (insideBody(pos) < 0) oP = vec4(pos, uEmitVel);
+      }
+    }
+    return;
+  }
+  vec2 g = p.xy / uDx; vec2 b = floor(g - 0.5); vec2 f = g - b;
+  vec3 wx = vec3(0.5 * (1.5 - f.x) * (1.5 - f.x), 0.75 - (f.x - 1.0) * (f.x - 1.0), 0.5 * (f.x - 0.5) * (f.x - 0.5));
+  vec3 wy = vec3(0.5 * (1.5 - f.y) * (1.5 - f.y), 0.75 - (f.y - 1.0) * (f.y - 1.0), 0.5 * (f.y - 0.5) * (f.y - 0.5));
+  vec3 dwx = vec3(f.x - 1.5, -2.0 * (f.x - 1.0), f.x - 0.5);
+  vec3 dwy = vec3(f.y - 1.5, -2.0 * (f.y - 1.0), f.y - 0.5);
+  vec2 d0 = b * uDx - p.xy;
+  vec2 nv = vec2(0.0), c0 = vec2(0.0), c1 = vec2(0.0), go = vec2(0.0);
+  ivec2 bi = ivec2(b);
+  for (int jj = 0; jj < 3; jj++) for (int ii = 0; ii < 3; ii++) {
+    ivec2 nd = bi + ivec2(ii, jj);
+    if (nd.x < 0 || nd.y < 0 || nd.x >= uN.x || nd.y >= uN.y) continue;
+    vec4 q = texelFetch(uGather, nd, 0);
+    float w = wx[ii] * wy[jj];
+    vec2 wv = w * q.xy;
+    nv += wv;
+    c0 += wv * (d0.x + float(ii) * uDx);
+    c1 += wv * (d0.y + float(jj) * uDx);
+    go += q.z * vec2(dwx[ii] * wy[jj], wx[ii] * dwy[jj]);
+  }
+  float s2 = dot(nv, nv);
+  if (s2 > uMaxVel * uMaxVel) nv *= uMaxVel / sqrt(s2);
+  vec2 pos = p.xy + nv * uDt - uShift * go;      // the shift is a pure position change
+  pos = clamp(pos, lo, hi);
+  // Objects. A particle that ran into one is stopped where its path went in; one an
+  // object moved onto takes the nearest way out. A wall takes the particle's velocity
+  // into it; a loose object only stops inflow, which never adds energy.
+  int si = insideBody(pos);
+  if (si >= 0) {
+    vec2 from = p.xy, q = pos, n = vec2(0.0, -1.0);
+    int hit = si;
+    if (insideBody(from) < 0) {
+      float a = 0.0, bb = 1.0;
+      for (int it = 0; it < 12; it++) {
+        float mid = 0.5 * (a + bb);
+        int k = insideBody(mix(from, pos, mid));
+        if (k >= 0) { bb = mid; hit = k; } else a = mid;
+      }
+      q = mix(from, pos, a);
+      sdBody(hit, mix(from, pos, bb), n);
+      q += exitOffset(dot(q - pos, n)) * n;
+    }
+    for (int round = 0; round < 4; round++) {
+      int k = insideBody(q);
+      if (k < 0) break;
+      q = exitPoint(k, q, lo, hi, n); hit = k;
+    }
+    pos = clamp(q, lo, hi);
+    float uRel = dot(nv - bodyVel(hit, pos - uBpos[hit].xy), n);
+    float u = uBdyn[hit].z > 0.5 ? max(uRel, dot(nv, n)) : uRel;
+    if (u < 0.0) nv -= u * n;
+    s2 = dot(nv, nv);
+    if (s2 > uMaxVel * uMaxVel) nv *= uMaxVel / sqrt(s2);
+  }
+  if (uErase.w > 0.0 && distance(pos, uErase.xy) < uErase.z) { oP = vec4(-1.0, -1.0, 0.0, 0.0); oC = vec4(0.0); return; }
+  oP = vec4(pos, nv);
+  oC = vec4(c0, c1) * uAffScale;
+}`;
+
+// Drawing: particles become a smooth field, then one pass draws the tank.
+const VS_SPLAT = HEAD + `
+uniform sampler2D uPart; uniform int uPW; uniform vec2 uWorld; uniform float uPoint;
+flat out vec2 vV;
+void main() {
+  vec4 p = texelFetch(uPart, ivec2(gl_VertexID % uPW, gl_VertexID / uPW), 0);
+  vV = p.zw;
+  if (p.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; return; }
+  gl_Position = vec4(p.x / uWorld.x * 2.0 - 1.0, 1.0 - p.y / uWorld.y * 2.0, 0.0, 1.0);
+  gl_PointSize = uPoint;
+}`;
+const FS_SPLAT = HEAD + `
+uniform int uMode; flat in vec2 vV; out vec4 o;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0;
+  float q2 = dot(c, c);
+  if (q2 >= 1.0) discard;
+  float k = uMode == 1 ? smoothstep(1.0, 0.55, sqrt(q2)) : (1.0 - q2) * (1.0 - q2);
+  o = vec4(k, k * vV, k);
+}`;
+const FS_DRAW = COMMON + `
+uniform sampler2D uField, uSurf, uGather, uPres;
+uniform vec2 uCanvas; uniform float uPxWorld, uTime, uThresh, uPScale; uniform int uMode;
+uniform vec3 cVoid, cWater, cLineDeep, cLineNear, cSurf, cKey, cWall, cWallLine, cSlow, cFast;
+uniform vec3 uKind[4];
+uniform vec4 uCursor;                          // x, y, radius, on
+out vec4 o;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 hue(float h) { return clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
+void main() {
+  vec2 uv = gl_FragCoord.xy / uCanvas;
+  vec2 p = vec2(uv.x, 1.0 - uv.y) * uWorld;
+  float px = uPxWorld;                          // world px per canvas px
+  vec3 col = cVoid + (hash(gl_FragCoord.xy) - 0.5) * 0.012;
+  // The nearest solid: the tank's walls or an object.
+  float wallT = 2.0 * uDx;
+  vec2 dq = min(p - wallT, uWorld - wallT - p);
+  float sdTank = min(dq.x, dq.y);
+  vec2 nS = dq.x < dq.y ? vec2(p.x < 0.5 * uWorld.x ? 1.0 : -1.0, 0.0) : vec2(0.0, p.y < 0.5 * uWorld.y ? 1.0 : -1.0);
+  float sdS = sdTank;
+  for (int i = 0; i < MAXB; i++) {
+    if (i >= uNB) break;
+    vec2 n; float sd = sdBody(i, p, n);
+    if (sd < sdS) { sdS = sd; nS = n; }
+  }
+  if (uMode == 0) {
+    vec4 f = texture(uField, uv);
+    float F = f.x;
+    vec2 gF = vec2(dFdx(F), -dFdy(F));          // towards the water, world axes
+    float gr = length(gF) + 1e-5;
+    // Against a solid the water has no outline, and reaches all the way to it.
+    float nearS = 1.0 - smoothstep(2.5, 7.0, sdS);
+    float facing = nearS * smoothstep(0.25, 0.65, dot(gF / gr, nS));
+    float sdist = (F - mix(uThresh, 0.1, nearS)) / gr;   // canvas px inside the surface
+    float inside = clamp(sdist + 0.5, 0.0, 1.0);
+    vec2 vel = f.yz / max(F, 1e-3);
+    float depth = max(p.y - texture(uSurf, vec2(p.x / uWorld.x, 0.5)).r, 0.0);
+    // The game's water: a dark body filled with horizontal parallel lines, light near the surface.
+    const float PITCH = 6.5;
+    float wob = clamp(vel.y * 0.010, -2.2, 2.2) + 0.45 * sin(p.x * 0.05 + uTime * 1.1);
+    float dl = abs(fract((p.y + wob) / PITCH) - 0.5) * PITCH;
+    float hw = max(0.45, 0.6 * px);
+    float line = 1.0 - smoothstep(hw - 0.6 * px, hw + 0.6 * px, dl);
+    vec3 w = mix(cWater, mix(cLineDeep, cLineNear, exp(-depth / 70.0)), line * 0.9);
+    w = mix(w, cSurf, (1.0 - smoothstep(1.3, 2.5, sdist)) * (1.0 - facing));
+    col = mix(col, w, inside);
+  } else if (uMode == 1) {
+    vec4 f = texture(uField, uv);
+    float sp = length(f.yz / max(f.x, 1e-3));
+    col = mix(col, mix(cSlow, cFast, clamp(sp / 600.0, 0.0, 1.0)), clamp(f.x, 0.0, 1.0));
+  } else {
+    ivec2 nd = clamp(ivec2(floor(p / uDx + 0.5)), ivec2(0), uN - 1);
+    vec4 G = texelFetch(uGather, nd, 0); vec4 P = texelFetch(uPres, nd, 0);
+    vec2 cell = abs(fract(p / uDx + 0.5) - 0.5) * uDx;
+    float dot_ = 1.0 - smoothstep(0.0, 1.2 * px, min(cell.x, cell.y) - 0.5 * px);   // cell borders
+    if (P.w == 0.0) col = mix(col, cWallLine, 0.16);
+    else if (G.a >= uMinMass) {
+      if (uMode == 2) {
+        // Pressure as a head of water, with a contour every 20 px of head: level lines in still water.
+        vec2 gp = p / uDx; ivec2 b0 = ivec2(floor(gp)); vec2 fr = gp - vec2(b0);
+        float head = mix(mix(texelFetch(uPres, b0, 0).x, texelFetch(uPres, b0 + ivec2(1, 0), 0).x, fr.x),
+                         mix(texelFetch(uPres, b0 + ivec2(0, 1), 0).x, texelFetch(uPres, b0 + ivec2(1, 1), 0).x, fr.x), fr.y) / uPScale;
+        col = mix(cWater, cLineNear, clamp(head / 300.0, 0.0, 1.0));
+        float iso = abs(fract(head / 20.0 + 0.5) - 0.5) * 20.0;
+        col = mix(col, cSurf, (1.0 - smoothstep(0.5 * px, 1.6 * px, iso / max(fwidth(head) / px, 0.2))) * step(4.0, head));
+      }
+      else { float s = length(G.xy); col = mix(cWater, hue(atan(G.y, G.x) / 6.2831853), clamp(s / 320.0, 0.0, 1.0) * 0.9 + 0.1); }
+      col *= 0.55 + 0.45 * clamp(G.a / (uDx * uDx * uRho0), 0.0, 1.0);
+    }
+    col = mix(col, cVoid, dot_ * 0.22);
+  }
+  // The tank: a box with walls two cells thick, which is where the solver keeps the water.
+  {
+    float fill = 1.0 - smoothstep(-0.7 * px, 0.7 * px, sdTank);
+    col = mix(col, cWall, fill);
+    col = mix(col, cWallLine, fill * (1.0 - smoothstep(1.0, 1.0 + 1.4 * px, abs(sdTank + 1.2))));
+    float br = abs(fract((p.x + p.y) / 9.0) - 0.5) * 9.0;
+    col = mix(col, cWallLine, fill * 0.16 * (1.0 - smoothstep(0.4, 0.4 + 1.2 * px, br)) * step(sdTank, -3.0));
+  }
+  // Objects: a clean fill with a keyline drawn outside the shape, as loose things are in the game.
+  for (int i = 0; i < MAXB; i++) {
+    if (i >= uNB) break;
+    vec2 n; float sd = sdBody(i, p, n);
+    int kind = int(uBvel[i].w + 0.5);
+    float fill = 1.0 - smoothstep(-0.7 * px, 0.7 * px, sd);
+    if (kind == 4) {
+      col = mix(col, cWall, fill);
+      col = mix(col, cWallLine, fill * (1.0 - smoothstep(1.0, 1.0 + 1.4 * px, abs(sd + 1.2))));
+      vec2 d = p - uBpos[i].xy; float br = abs(fract((d.x + d.y) / 9.0) - 0.5) * 9.0;
+      col = mix(col, cWallLine, fill * 0.16 * (1.0 - smoothstep(0.4, 0.4 + 1.2 * px, br)) * step(sd, -3.0));
+    } else {
+      col = mix(col, cKey, 1.0 - smoothstep(2.2 - 0.7 * px, 2.2 + 0.7 * px, sd));
+      col = mix(col, uKind[kind], fill);
+      vec2 d = p - uBpos[i].xy; vec2 q = vec2(d.x * uBpos[i].z + d.y * uBpos[i].w, -d.x * uBpos[i].w + d.y * uBpos[i].z);
+      float mark = 0.0;
+      if (kind == 0) {                           // the ball has eyes
+        float r = uBshape[i].z;
+        mark = 1.0 - smoothstep(0.11 * r - 0.7 * px, 0.11 * r + 0.7 * px, min(length(q - vec2(-0.3, -0.12) * r), length(q - vec2(0.3, -0.12) * r)));
+      } else if (kind == 1) {                    // the crate has a frame
+        mark = (1.0 - smoothstep(0.6, 0.6 + 1.2 * px, abs(sd + 5.0))) * 0.8;
+      } else if (kind == 2) {                    // the plank has a grain line
+        mark = (1.0 - smoothstep(0.5, 0.5 + 1.2 * px, abs(q.y - 1.5))) * step(abs(q.x), uBshape[i].x - 6.0) * 0.7;
+      }
+      col = mix(col, cKey, mark * fill);
+    }
+  }
+  if (uCursor.w > 0.0) {
+    float d = abs(distance(p, uCursor.xy) - uCursor.z);
+    col = mix(col, cSurf, 0.55 * (1.0 - smoothstep(0.6 * px, 1.6 * px, d)));
+  }
+  o = vec4(col, 1.0);
+}`;
+
+// ───────────────────────── GL helpers ─────────────────────────
+function shader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(s);
+    console.error('shader: ' + log + '\n' + src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n'));
+    throw new Error('shader compile failed: ' + log);
+  }
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link failed: ' + gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const name = gl.getActiveUniform(p, i).name;
+    u[name.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+function texture(w, h, ifmt, fmt, type, filter, data) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data || null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const tex32 = (w, h, data) => texture(w, h, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST, data);
+function framebuffer() {
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  const bufs = [];
+  for (let i = 0; i < arguments.length; i++) {
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, arguments[i], 0);
+    bufs.push(gl.COLOR_ATTACHMENT0 + i);
+  }
+  gl.drawBuffers(bufs);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('framebuffer incomplete');
+  return f;
+}
+function bind(unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
+
+let PR;
+try {
+  PR = {
+    p2g: program(VS_P2G, FS_P2G), forces: program(VS_TRI, FS_FORCES), rhs: program(VS_TRI, FS_RHS),
+    sweep: program(VS_TRI, FS_SWEEP), grad: program(VS_TRI, FS_GRAD), post: program(VS_TRI, FS_POST),
+    g2p: program(VS_TRI, FS_G2P), splat: program(VS_SPLAT, FS_SPLAT), draw: program(VS_TRI, FS_DRAW),
+  };
+} catch (e) { fail('The shaders did not compile on this GPU: ' + e.message); return; }
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+gl.disable(gl.DEPTH_TEST);
+gl.clearColor(0, 0, 0, 0);
+
+// ───────────────────────── state ─────────────────────────
+let S = null;             // the fluid: textures, sizes
+let bodies = [];          // objects, walls first
+let G = null;             // last grid read-back: vx, vy, over, mass per node
+let surf = null, surfDraw = null;   // water surface height per grid column: measured, and for drawing
+const bPos = new Float32Array(MAXB * 4), bShape = new Float32Array(MAXB * 4), bVel = new Float32Array(MAXB * 4), bDyn = new Float32Array(MAXB * 4);
+const ui = { tool: 'pull', view: 0, paused: false, scene: 'vessels', grid: 'fine' };
+const ptr = { down: false, x: 0, y: 0, vx: 0, vy: 0, over: false, grab: null, t: 0 };
+const stat = { alive: 0, fps: 60, speed: 0, frames: 0, last: 0, levels: null };
+let emitCarry = 0, seed = 1, acc = 0, lastT = 0, colours = null, field = null;
+const auto = { on: true, n: 0, sum: 0, lowered: false };
+
+function makeBody(kind, x, y) {
+  const k = KINDS[kind];
+  const b = { kind: k.kind, type: k.type, r: k.r || 0, hx: k.hx || 0, hy: k.hy || 0, x, y, a: 0, vx: 0, vy: 0, w: 0, fixed: false };
+  b.area = k.type === 0 ? Math.PI * k.r * k.r : 4 * k.hx * k.hy;
+  b.m = k.density * b.area * RHO0;
+  b.I = k.type === 0 ? 0.5 * b.m * k.r * k.r : b.m * (4 * k.hx * k.hx + 4 * k.hy * k.hy) / 12;
+  b.rad = k.type === 0 ? k.r : Math.hypot(k.hx, k.hy);
+  b.invM = 1 / b.m; b.invI = 1 / b.I;
+  b.mode = b.m >= RHO0 * b.area ? 2 : 1;     // as heavy as the water it can displace: a sinker; else a floater
+  b.ex = b.ey = b.ew = 0; b.dead = 0; b.disp = 0;
+  return b;
+}
+function makeWall(x, y, hx, hy) {
+  return { kind: 4, type: 1, r: 0, hx, hy, x, y, a: 0, vx: 0, vy: 0, w: 0, fixed: true, mode: 0, m: 0, I: 0, invM: 0, invI: 0, rad: Math.hypot(hx, hy), area: 4 * hx * hy, dead: 0 };
+}
+function sceneOf(name, dx) {
+  const L = 2 * dx, R = WORLD_W - L, B = WORLD_H - L;
+  if (name === 'vessels') {
+    // One box. A wall in the middle hangs from half height and stops short of the floor;
+    // the water starts a quarter of the height deep.
+    const top = WORLD_H / 2, bottom = WORLD_H - 60, level = WORLD_H * 0.75;
+    return { water: [[L, level, R, B]], bodies: [makeWall(WORLD_W / 2, (top + bottom) / 2, 16, (bottom - top) / 2), makeBody('ball', 230, level - 24), makeBody('crate', 730, level - 24)] };
+  }
+  if (name === 'dam') return { water: [[L, 150, 330, B]], bodies: [makeBody('crate', 560, B - 18), makeBody('crate', 600, B - 18), makeBody('crate', 580, B - 54), makeBody('ball', 720, B - 16)] };
+  if (name === 'basin') return { water: [[L, 312, 348, 360]], bodies: [makeWall((L + 380) / 2, 376, (380 - L) / 2, 16), makeWall(364, 330, 16, 30), makeBody('ball', 180, 290), makeBody('crate', 640, B - 18)] };
+  if (name === 'empty') return { water: [], bodies: [] };
+  return { water: [[L, 300, R, B]], bodies: [makeBody('ball', 250, 276), makeBody('crate', 480, 276), makeBody('plank', 705, 286)] };
+}
+
+function init(opts) {
+  const pre = PRESETS[ui.grid];
+  if (S) { for (const t of S.all) gl.deleteTexture(t); if (S.pending) gl.deleteSync(S.pending); }
+  const dx = pre.dx, nx = WORLD_W / dx + 1, ny = WORLD_H / dx + 1, pw = pre.pw, ph = pre.ph, cap = pw * ph;
+  const spacing = dx / 3, mass = RHO0 * spacing * spacing;
+  const sc = sceneOf(ui.scene, dx);
+  bodies = opts && opts.bare ? sc.bodies.filter((b) => b.fixed) : sc.bodies;
+  // Particles on a jittered grid, as the game spawns them.
+  const part = new Float32Array(cap * 4).fill(0);
+  for (let i = 0; i < cap; i++) { part[i * 4] = -1; part[i * 4 + 1] = -1; }
+  let n = 0;
+  for (const [x0, y0, x1, y1] of sc.water) {
+    const cols = Math.max(1, Math.round((x1 - x0) / spacing)), rows = Math.max(1, Math.round((y1 - y0) / spacing));
+    const sx = (x1 - x0) / cols, sy = (y1 - y0) / rows;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols && n < cap; c++) {
+      const k = r * cols + c;
+      const x = x0 + (c + 0.5) * sx + (((k * 7 + 3) % 17) / 17 - 0.5) * sx * 0.3;
+      const y = y0 + (r + 0.5) * sy + (((k * 13 + 5) % 19) / 19 - 0.5) * sy * 0.3;
+      if (bodies.some((b) => b.fixed && sdf(b, x, y)[0] < 0.5)) continue;
+      part[n * 4] = x; part[n * 4 + 1] = y; n++;
+    }
+  }
+  const tPart = [tex32(pw, ph, part), tex32(pw, ph, part)], tAff = [tex32(pw, ph), tex32(pw, ph)];
+  const tRaw = tex32(nx, ny), tVel = [tex32(nx, ny), tex32(nx, ny)], tInfo = tex32(nx, ny);
+  const tP = [tex32(nx, ny), tex32(nx, ny)], tGather = tex32(nx, ny);
+  const tSurf = texture(nx, 1, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR, new Float32Array(nx).fill(WORLD_H));
+  const dtSub = TICK / pre.sub, rate = pre.sub / 2;        // rate: substeps per 1/240 s
+  S = {
+    dx, nx, ny, pw, ph, cap, spacing, mass, sub: pre.sub, dtSub,
+    damp: Math.pow(0.997, 1 / rate), affDamp: 1 - Math.pow(0.9, 1 / rate),
+    maxVel: Math.min(1536, 0.8 * dx / dtSub), minMass: 1.3e-5 * mass,
+    tPart, tAff, tRaw, tVel, tInfo, tP, tGather, tSurf, cur: 0, pcur: 0,
+    fPart: [framebuffer(tPart[0], tAff[0]), framebuffer(tPart[1], tAff[1])],
+    fRaw: framebuffer(tRaw), fForces: framebuffer(tVel[0], tInfo), fVel1: framebuffer(tVel[1]),
+    fP: [framebuffer(tP[0]), framebuffer(tP[1])], fGather: framebuffer(tGather),
+    pbo: gl.createBuffer(), rb: new Float32Array(nx * ny * 4), pending: null,
+    all: [tPart[0], tPart[1], tAff[0], tAff[1], tRaw, tVel[0], tVel[1], tInfo, tP[0], tP[1], tGather, tSurf],
+  };
+  // New float textures hold nothing defined: zero the ones read before they are written.
+  for (const f of [S.fP[0], S.fP[1], S.fGather, S.fVel1, S.fRaw]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); }
+  for (const f of S.fPart) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); }
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, S.pbo);
+  gl.bufferData(gl.PIXEL_PACK_BUFFER, nx * ny * 16, gl.STREAM_READ);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  G = null; surf = new Float32Array(nx).fill(WORLD_H); surfDraw = new Float32Array(nx).fill(WORLD_H);
+  stat.alive = n; stat.levels = null; emitCarry = 0; acc = 0; ptr.grab = null;
+  field = null;
+  $('note').textContent = NOTES[ui.scene] || '';
+}
+
+// ───────────────────────── fluid step ─────────────────────────
+function common(pr) {
+  gl.useProgram(pr.p);
+  const u = pr.u;
+  gl.uniform1f(u.uDx, S.dx); gl.uniform2i(u.uN, S.nx, S.ny); gl.uniform2f(u.uWorld, WORLD_W, WORLD_H);
+  gl.uniform1f(u.uMinMass, S.minMass); gl.uniform1f(u.uRho0, RHO0);
+  gl.uniform1i(u.uNB, bodies.length);
+  gl.uniform4fv(u.uBpos, bPos); gl.uniform4fv(u.uBshape, bShape); gl.uniform4fv(u.uBvel, bVel); gl.uniform4fv(u.uBdyn, bDyn);
+  return u;
+}
+function tri() { gl.drawArrays(gl.TRIANGLES, 0, 3); }
+function packBodies() {
+  bodies.forEach((b, i) => {
+    bPos.set([b.x, b.y, Math.cos(b.a), Math.sin(b.a)], i * 4);
+    bShape.set([b.hx, b.hy, b.r, b.type], i * 4);
+    bVel.set([b.vx, b.vy, b.w, b.kind], i * 4);
+    bDyn.set([b.invM, b.invI, b.mode, b.dead], i * 4);
+  });
+}
+
+function substep(dt) {
+  let u;
+  gl.viewport(0, 0, S.nx, S.ny);
+  // 1. particle to grid
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fRaw); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(PR.p2g.p); u = PR.p2g.u;
+  bind(0, S.tPart[S.cur]); bind(1, S.tAff[S.cur]);
+  gl.uniform1i(u.uPart, 0); gl.uniform1i(u.uAff, 1); gl.uniform1i(u.uPW, S.pw);
+  gl.uniform1f(u.uDx, S.dx); gl.uniform2i(u.uN, S.nx, S.ny); gl.uniform1f(u.uMass, S.mass);
+  gl.drawArrays(gl.POINTS, 0, S.cap);
+  gl.disable(gl.BLEND);
+  // 2. forces, walls, objects
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fForces);
+  u = common(PR.forces); bind(0, S.tRaw); gl.uniform1i(u.uRaw, 0);
+  gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uGravity, GRAVITY); gl.uniform1f(u.uDamp, S.damp); gl.uniform1f(u.uMaxVel, S.maxVel);
+  const stir = ptr.down && ui.tool === 'pull' && !ptr.grab;
+  gl.uniform4f(u.uStir, ptr.x, ptr.y, 30, stir ? 20 : 0);
+  const sv = Math.hypot(ptr.vx, ptr.vy), sk = sv > 700 ? 700 / sv : 1;
+  gl.uniform2f(u.uStirVel, ptr.vx * sk, ptr.vy * sk);
+  tri();
+  // 3. divergence and its target
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fP[1 - S.pcur]);
+  u = common(PR.rhs); bind(0, S.tVel[0]); bind(1, S.tInfo); bind(2, S.tP[S.pcur]);
+  gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uInfo, 1); gl.uniform1i(u.uPrevP, 2);
+  gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uVolCorr, 0.05);
+  tri();
+  // 4. pressure: red-black Gauss–Seidel
+  let a = 1 - S.pcur, b = S.pcur;
+  gl.useProgram(PR.sweep.p); gl.uniform1i(PR.sweep.u.uP, 0);
+  for (let k = 0; k < PROJ_ITERS * 2; k++) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, S.fP[b]); bind(0, S.tP[a]);
+    gl.uniform1i(PR.sweep.u.uColour, k & 1);
+    tri();
+    const t = a; a = b; b = t;
+  }
+  S.pcur = a;
+  // 5. take the pressure gradient off
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fVel1);
+  u = common(PR.grad); bind(0, S.tVel[0]); bind(1, S.tP[S.pcur]);
+  gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uP, 1); gl.uniform1f(u.uDt, dt);
+  tri();
+  // 6. walls and objects again; over-density
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fGather);
+  u = common(PR.post); bind(0, S.tVel[1]); bind(1, S.tInfo);
+  gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uInfo, 1);
+  tri();
+  // 7. grid to particle
+  gl.viewport(0, 0, S.pw, S.ph);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fPart[1 - S.cur]);
+  u = common(PR.g2p); bind(0, S.tPart[S.cur]); bind(1, S.tAff[S.cur]); bind(2, S.tGather);
+  gl.uniform1i(u.uPart, 0); gl.uniform1i(u.uAff, 1); gl.uniform1i(u.uGather, 2);
+  gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uMaxVel, S.maxVel);
+  gl.uniform1f(u.uAffScale, 4 / (S.dx * S.dx) * (1 - S.affDamp));
+  gl.uniform1f(u.uShift, 0.5 * S.dx);
+  seed = (seed + 1) >>> 0; gl.uniform1ui(u.uSeed, seed);
+  let chance = 0;
+  if (ptr.down && ui.tool === 'pour') {
+    // A stream 32 px wide leaving the pointer at 300 px/s.
+    emitCarry += 32 * 300 / (S.spacing * S.spacing) * dt;
+    const dead = S.cap - stat.alive;
+    if (dead > 0) { chance = Math.min(1, emitCarry / dead); stat.alive += Math.min(dead, emitCarry); }
+    emitCarry = 0;
+  }
+  gl.uniform4f(u.uEmit, ptr.x, ptr.y, 16, chance);
+  gl.uniform2f(u.uEmitVel, ptr.vx * 0.4, 300 + ptr.vy * 0.4);
+  gl.uniform4f(u.uErase, ptr.x, ptr.y, 24, ptr.down && ui.tool === 'drain' ? 1 : 0);
+  tri();
+  S.cur = 1 - S.cur;
+}
+
+// ───────────────────────── read-back: what the objects feel ─────────────────────────
+function startReadback() {
+  if (S.pending) return;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fGather);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, S.pbo);
+  gl.readPixels(0, 0, S.nx, S.ny, gl.RGBA, gl.FLOAT, 0);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  S.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+}
+function pollReadback() {
+  if (!S.pending) return;
+  const r = gl.clientWaitSync(S.pending, 0, 0);
+  if (r !== gl.ALREADY_SIGNALED && r !== gl.CONDITION_SATISFIED) return;
+  gl.deleteSync(S.pending); S.pending = null;
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, S.pbo);
+  gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, S.rb);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  G = S.rb;
+  // Particle count, mean speed and the surface height of every column.
+  const { nx, ny, dx } = S, full = dx * dx * RHO0;
+  let msum = 0, psum = 0;
+  for (let k = 0; k < nx * ny; k++) { const m = G[k * 4 + 3]; msum += m; psum += m * Math.hypot(G[k * 4], G[k * 4 + 1]); }
+  if (!ptr.down || ui.tool !== 'pour') stat.alive = Math.round(msum / S.mass);
+  stat.speed = msum > 0 ? psum / msum : 0;
+  for (let i = 0; i < nx; i++) {
+    let y = WORLD_H;
+    for (let j = 2; j < ny - 3; j++) {
+      const m = G[(j * nx + i) * 4 + 3];
+      if (m >= 0.5 * full && G[((j + 1) * nx + i) * 4 + 3] >= 0.5 * full) { y = (j - Math.min(1, m / full) + 0.5) * dx; break; }
+    }
+    surf[i] = y;
+  }
+  // For drawing, the lowest surface within 20 px: a falling stream is not the pool's surface.
+  const reach = Math.ceil(20 / dx);
+  for (let i = 0; i < nx; i++) {
+    let y = 0;
+    for (let k = Math.max(0, i - reach); k <= Math.min(nx - 1, i + reach); k++) y = Math.max(y, surf[k]);
+    surfDraw[i] = y;
+  }
+  gl.bindTexture(gl.TEXTURE_2D, S.tSurf);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, nx, 1, gl.RED, gl.FLOAT, surfDraw);
+  // Communicating vessels: the depth of the water on either side of the wall.
+  const wall = bodies.find((b) => b.fixed);
+  if (ui.scene === 'vessels' && wall) {
+    const depth = (x0, x1) => {
+      const v = Array.from(surf.subarray(Math.ceil(x0 / dx), Math.floor(x1 / dx) + 1)).sort((a, b) => a - b);
+      return Math.max(0, WORLD_H - 2 * dx - v[v.length >> 1]);
+    };
+    stat.levels = [depth(4 * dx, wall.x - wall.hx - 2 * dx), depth(wall.x + wall.hx + 2 * dx, WORLD_W - 4 * dx)];
+  } else stat.levels = null;
+}
+// ───────────────────────── what the water does to the objects ─────────────────────────
+// The game's model (crates/fluid/src/coupling.rs), read from the grid as it was a frame or
+// two ago: Archimedes row by row, through the added mass, and the drag of the shell of
+// water around each object.
+const gm = (i, j) => G[(j * S.nx + i) * 4 + 3];
+const wallZone = (i, j) => i <= 2 || i >= S.nx - 3 || j <= 2 || j >= S.ny - 3;
+function nodeOpen(i, j) {
+  if (i <= 1 || i >= S.nx - 2 || j <= 1 || j >= S.ny - 2) return false;
+  const x = i * S.dx, y = j * S.dx;
+  let inside = 0, deep = false;
+  for (const b of bodies) {
+    if (Math.abs(x - b.x) > b.rad + S.dx || Math.abs(y - b.y) > b.rad + S.dx) continue;
+    const phi = sdf(b, x, y)[0];
+    if (phi < 0) { inside++; if (phi <= -S.dx) deep = true; }
+  }
+  return !(inside > 0 && (deep || inside >= 2 || wallZone(i, j) || gm(i, j) < S.minMass));
+}
+// Density at a node, capped at rest.
+function capped(i, j) { const m = gm(i, j); return m > S.minMass ? Math.min(m / (S.dx * S.dx), RHO0) : 0; }
+function aabb(b) {
+  if (b.type === 0) return [b.x - b.r, b.y - b.r, b.x + b.r, b.y + b.r];
+  const c = Math.abs(Math.cos(b.a)), s = Math.abs(Math.sin(b.a)), ex = c * b.hx + s * b.hy, ey = s * b.hx + c * b.hy;
+  return [b.x - ex, b.y - ey, b.x + ex, b.y + ey];
+}
+function bodyPoly(b) {
+  const c = Math.cos(b.a), s = Math.sin(b.a);
+  return [[-b.hx, -b.hy], [b.hx, -b.hy], [b.hx, b.hy], [-b.hx, b.hy]].map(([lx, ly]) => [b.x + c * lx - s * ly, b.y + s * lx + c * ly]);
+}
+function clipSlab(poly, y0, y1) {
+  let out = poly;
+  for (const [side, yv] of [[1, y0], [-1, y1]]) {
+    const inp = out; out = [];
+    for (let i = 0; i < inp.length; i++) {
+      const a = inp[i], b = inp[(i + 1) % inp.length];
+      const da = side * (a[1] - yv), db = side * (b[1] - yv);
+      if (da >= 0) out.push(a);
+      if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); out.push([a[0] + t * (b[0] - a[0]), yv]); }
+    }
+    if (out.length < 3) return null;
+  }
+  return out;
+}
+// An object's cross-section inside a horizontal slab: area, centroid x, extent.
+function slabArea(b, ya, yb) {
+  if (b.type === 0) {
+    const r = b.r;
+    const below = (t) => { t = Math.max(-r, Math.min(r, t)); return r * r * Math.acos(Math.max(-1, Math.min(1, -t / r))) + t * Math.sqrt(Math.max(0, r * r - t * t)); };
+    const area = below(yb - b.y) - below(ya - b.y);
+    if (area <= 0) return null;
+    const dy = Math.max(ya, Math.min(yb, b.y)) - b.y, half = Math.sqrt(Math.max(0, r * r - dy * dy));
+    return { area, cx: b.x, x0: b.x - half, x1: b.x + half };
+  }
+  const sl = clipSlab(bodyPoly(b), ya, yb);
+  if (!sl) return null;
+  let A = 0, cx = 0, x0 = 1e9, x1 = -1e9;
+  for (let i = 0; i < sl.length; i++) {
+    const px = sl[i][0] - b.x, py = sl[i][1] - b.y, q = sl[(i + 1) % sl.length], qx = q[0] - b.x, qy = q[1] - b.y;
+    const c = px * qy - qx * py;
+    A += c; cx += (px + qx) * c; x0 = Math.min(x0, sl[i][0]); x1 = Math.max(x1, sl[i][0]);
+  }
+  if (Math.abs(A) < 1e-9) return null;
+  return { area: 0.5 * Math.abs(A), cx: b.x + cx / (3 * A), x0, x1 };
+}
+// Water density beside an object on grid row j, 1.5 and 2.5 cells out from its edge, and
+// whether that side is dry. Just above a floor the kernel reads low: the row above stands in.
+function sideDensity(j, edgeX, dir, dry) {
+  let rho = 0, open = false;
+  for (const off of [1.5, 2.5]) {
+    const x = (edgeX + dir * off * S.dx) / S.dx, i = dir < 0 ? Math.floor(x) : Math.ceil(x);
+    if (i < 0 || i >= S.nx) continue;
+    open = open || nodeOpen(i, j);
+    let r = capped(i, j);
+    if (j >= 1 && j + 1 < S.ny && !nodeOpen(i, j + 1)) r = Math.max(r, capped(i, j - 1));
+    rho = Math.max(rho, r);
+  }
+  return [rho, open && rho < dry];
+}
+// Archimedes for a whole tick: every grid-row slab of the object displaces its area times
+// the water density beside it on that row, acting at the slab's centroid, so a floating
+// box rights itself. Buoyancy, and what the rigid step did this tick, act through the
+// inertia m + added mass (the displaced water).
+function buoyancy(b, dt) {
+  const dx = S.dx, [ax0, ay0, ax1, ay1] = aabb(b), dry = 0.05 * RHO0;
+  const j0 = Math.max(0, Math.floor(ay0 / dx + 0.5)), j1 = Math.min(S.ny - 1, Math.floor(ay1 / dx + 0.5));
+  let disp = 0, fy = 0, tq = 0;
+  for (let j = j0; j <= j1; j++) {
+    const ya = Math.max((j - 0.5) * dx, ay0), yb = Math.min((j + 0.5) * dx, ay1);
+    if (yb <= ya) continue;
+    const sl = slabArea(b, ya, yb);
+    if (!sl) continue;
+    let [rl, dl] = sideDensity(j, ax0, -1, dry), [rr, dr] = sideDensity(j, ax1, 1, dry);
+    // A waterline row reads dry on one side or the other by the ripple alone: a side is
+    // dry only if the row below it is too.
+    dl = dl && j + 1 < S.ny && sideDensity(j + 1, ax0, -1, dry)[0] < dry;
+    dr = dr && j + 1 < S.ny && sideDensity(j + 1, ax1, 1, dry)[0] < dry;
+    let rho = Math.max(rl, rr), cx = sl.cx;
+    if (dl && !dr) { rho = 0.5 * rr; cx = 0.5 * (sl.cx + sl.x1); }
+    else if (!dl && dr) { rho = 0.5 * rl; cx = 0.5 * (sl.cx + sl.x0); }
+    const dm = sl.area * rho;
+    disp += dm; fy -= dm * GRAVITY; tq -= (cx - b.x) * dm * GRAVITY;
+  }
+  b.disp = disp;
+  const scale = b.m / (b.m + disp);
+  b.vx -= (1 - scale) * b.ex;
+  b.vy += fy * dt * b.invM * scale - (1 - scale) * b.ey;
+  b.w += tq * dt * b.invI * scale - (1 - scale) * b.ew;
+}
+// Drag: the object and every open node in the shell 0.55 to 1.5 cells off its surface
+// exchange an impulse along their relative velocity. The shader does the nodes' half.
+function dragBody(b) {
+  const dx = S.dx, reach = 1.5 * dx, [ax0, ay0, ax1, ay1] = aabb(b), gT = GRAVITY * TICK;
+  // An object the rigid step did more to than gravity may be resting on something: speeds
+  // under two ticks of gravity are then ignored, or the drag would rock it.
+  b.dead = Math.hypot(b.ex, b.ey - gT) > 0.25 * gT + 1e-6 ? 2 * gT : 0;
+  const i0 = Math.max(2, Math.floor((ax0 - reach) / dx)), i1 = Math.min(S.nx - 3, Math.ceil((ax1 + reach) / dx));
+  const j0 = Math.max(2, Math.floor((ay0 - reach) / dx)), j1 = Math.min(S.ny - 3, Math.ceil((ay1 + reach) / dx));
+  const nodes = [];
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const k = (j * S.nx + i) * 4, m = G[k + 3];
+    if (m < S.minMass) continue;
+    const phi = sdf(b, i * dx, j * dx)[0];
+    if (phi < 0.55 * dx || phi >= reach || !nodeOpen(i, j)) continue;
+    nodes.push([i * dx - b.x, j * dx - b.y, m, G[k], G[k + 1]]);
+  }
+  const c = DRAG_COEFF / dx;
+  for (let s = 0; s < S.sub; s++) for (const nd of nodes) {
+    const rx = nd[0], ry = nd[1], m = nd[2];
+    const ux = nd[3] - (b.vx - b.w * ry), uy = nd[4] - (b.vy + b.w * rx), speed = Math.hypot(ux, uy), excess = speed - b.dead;
+    if (speed < 1e-6 || excess <= 0) continue;
+    const ex = ux / speed, ey = uy / speed, rd = rx * ey - ry * ex, w = 1 / m + b.invM + b.invI * rd * rd;
+    const kk = c * m * (excess + DRAG_LINEAR_SPEED) * S.dtSub, lam = kk * excess / (1 + kk * w);
+    nd[3] -= ex * lam / m; nd[4] -= ey * lam / m;
+    b.vx += ex * lam * b.invM; b.vy += ey * lam * b.invM; b.w += lam * rd * b.invI;
+  }
+}
+
+// ───────────────────────── objects: a small impulse solver ─────────────────────────
+function sdf(b, x, y) {
+  const dx = x - b.x, dy = y - b.y;
+  if (b.type === 0) { const l = Math.hypot(dx, dy) || 1e-9; return [l - b.r, dx / l, dy / l]; }
+  const c = Math.cos(b.a), s = Math.sin(b.a);
+  const qx = c * dx + s * dy, qy = -s * dx + c * dy, ax = Math.abs(qx) - b.hx, ay = Math.abs(qy) - b.hy;
+  const sx = qx < 0 ? -1 : 1, sy = qy < 0 ? -1 : 1;
+  let d, gx, gy;
+  if (ax > 0 && ay > 0) { d = Math.hypot(ax, ay); gx = ax / d * sx; gy = ay / d * sy; }
+  else if (ax > ay) { d = ax; gx = sx; gy = 0; } else { d = ay; gx = 0; gy = sy; }
+  return [d, c * gx - s * gy, s * gx + c * gy];
+}
+// Contacts as [object, other or null, point, normal towards the object, depth].
+function contacts() {
+  const L = 2 * S.dx, R = WORLD_W - L, B = WORLD_H - L, out = [];
+  bodies.forEach((a, ia) => {
+    if (a.fixed) return;
+    const pts = a.type === 0 ? null : bodyPoly(a);
+    if (a.type === 0) {
+      if (a.x - a.r < L) out.push([a, null, L, a.y, 1, 0, L - (a.x - a.r)]);
+      if (a.x + a.r > R) out.push([a, null, R, a.y, -1, 0, a.x + a.r - R]);
+      if (a.y - a.r < L) out.push([a, null, a.x, L, 0, 1, L - (a.y - a.r)]);
+      if (a.y + a.r > B) out.push([a, null, a.x, B, 0, -1, a.y + a.r - B]);
+    } else for (const [x, y] of pts) {
+      if (x < L) out.push([a, null, x, y, 1, 0, L - x]);
+      if (x > R) out.push([a, null, x, y, -1, 0, x - R]);
+      if (y < L) out.push([a, null, x, y, 0, 1, L - y]);
+      if (y > B) out.push([a, null, x, y, 0, -1, y - B]);
+    }
+    bodies.forEach((b, ib) => {
+      if (b === a || Math.hypot(a.x - b.x, a.y - b.y) > a.rad + b.rad + 2) return;
+      if (a.type === 0) {
+        if (b.type === 0 && !b.fixed && ib < ia) return;      // two balls: once per pair
+        const [d, nx, ny] = sdf(b, a.x, a.y);
+        if (d < a.r) out.push([a, b, a.x - nx * a.r, a.y - ny * a.r, nx, ny, a.r - d]);
+        return;
+      }
+      for (const [x, y] of pts) {
+        const [d, nx, ny] = sdf(b, x, y);
+        if (d < 0) out.push([a, b, x, y, nx, ny, -d]);
+      }
+      // A wall's corner inside the object.
+      if (b.fixed) for (const [x, y] of bodyPoly(b)) {
+        const [d, nx, ny] = sdf(a, x, y);
+        if (d < 0) out.push([a, b, x, y, -nx, -ny, -d]);
+      }
+    });
+  });
+  return out;
+}
+function solve(c, dt) {
+  const [a, b, px, py, nx, ny, depth] = c;
+  const rax = px - a.x, ray = py - a.y;
+  let rbx = 0, rby = 0, ib = 0, iIb = 0, vbx = 0, vby = 0;
+  if (b) { rbx = px - b.x; rby = py - b.y; ib = b.invM; iIb = b.invI; vbx = b.vx - b.w * rby; vby = b.vy + b.w * rbx; }
+  let rvx = a.vx - a.w * ray - vbx, rvy = a.vy + a.w * rax - vby;
+  const vn = rvx * nx + rvy * ny;
+  const ran = rax * ny - ray * nx, rbn = rbx * ny - rby * nx;
+  const K = a.invM + ib + a.invI * ran * ran + iIb * rbn * rbn;
+  const bias = 0.2 * Math.max(0, depth - 0.4) / dt;
+  const jn = Math.max(0, (-(vn < -120 ? 1.15 : 1) * vn + bias) / K);
+  if (jn <= 0) return;
+  a.vx += jn * nx * a.invM; a.vy += jn * ny * a.invM; a.w += a.invI * ran * jn;
+  if (b && !b.fixed) { b.vx -= jn * nx * ib; b.vy -= jn * ny * ib; b.w -= iIb * rbn * jn; vbx = b.vx - b.w * rby; vby = b.vy + b.w * rbx; }
+  const tx = -ny, ty = nx;
+  rvx = a.vx - a.w * ray - vbx; rvy = a.vy + a.w * rax - vby;
+  const vt = rvx * tx + rvy * ty, rat = rax * ty - ray * tx, rbt = rbx * ty - rby * tx;
+  const Kt = a.invM + ib + a.invI * rat * rat + iIb * rbt * rbt;
+  const jt = Math.max(-0.4 * jn, Math.min(0.4 * jn, -vt / Kt));
+  a.vx += jt * tx * a.invM; a.vy += jt * ty * a.invM; a.w += a.invI * rat * jt;
+  if (b && !b.fixed) { b.vx -= jt * tx * ib; b.vy -= jt * ty * ib; b.w -= iIb * rbt * jt; }
+}
+function stepBodies(dt) {
+  const loose = bodies.filter((b) => !b.fixed);
+  for (const b of loose) {
+    b.pvx = b.vx; b.pvy = b.vy; b.pw = b.w;
+    b.vy += GRAVITY * dt;
+    if (ptr.grab && ptr.grab.b === b) {
+      // The hand: a damped spring to the pointer, with a limit on its pull.
+      const g = ptr.grab, c = Math.cos(b.a), s = Math.sin(b.a);
+      const rx = c * g.lx - s * g.ly, ry = s * g.lx + c * g.ly;
+      let ax = 500 * (ptr.x - (b.x + rx)) - 34 * (b.vx - b.w * ry), ay = 500 * (ptr.y - (b.y + ry)) - 34 * (b.vy + b.w * rx);
+      const al = Math.hypot(ax, ay), amax = 16000;
+      if (al > amax) { ax *= amax / al; ay *= amax / al; }
+      b.vx += ax * dt; b.vy += ay * dt; b.w += (rx * ay - ry * ax) * b.m * b.invI * dt;
+      b.w *= 0.985;
+    }
+  }
+  const cs = contacts();
+  for (let it = 0; it < 8; it++) for (const c of cs) solve(c, dt);
+  for (const b of loose) {
+    b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.w * dt;
+    b.x = Math.max(-50, Math.min(WORLD_W + 50, b.x)); b.y = Math.max(-200, Math.min(WORLD_H + 50, b.y));
+    // What the rigid step did to the object this tick.
+    b.ex = b.vx - b.pvx; b.ey = b.vy - b.pvy; b.ew = b.w - b.pw;
+  }
+  if (G) for (const b of loose) { buoyancy(b, dt); dragBody(b); }
+  for (const b of loose) {
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > 1500) { b.vx *= 1500 / sp; b.vy *= 1500 / sp; }
+    b.w = Math.max(-30, Math.min(30, b.w));
+  }
+}
+
+// ───────────────────────── drawing ─────────────────────────
+function readColours() {
+  const cs = getComputedStyle(document.documentElement);
+  const c = (name) => {
+    const v = cs.getPropertyValue(name).trim().replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(v.substr(i, 2), 16) / 255);
+  };
+  colours = {
+    cVoid: c('--void'), cWater: c('--water'), cLineDeep: c('--line-deep'), cLineNear: c('--line-near'), cSurf: c('--surface'),
+    cKey: c('--key'), cWall: c('--wall'), cWallLine: c('--wall-line'), cSlow: c('--dot-slow'), cFast: c('--dot-fast'),
+    kinds: [].concat(c('--ball'), c('--crate'), c('--plank'), c('--weight')),
+  };
+}
+function resize() {
+  const w = canvas.clientWidth, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.max(320, Math.min(2400, Math.round(w * dpr))), ch = Math.round(cw * WORLD_H / WORLD_W);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; field = null; }
+}
+function ensureField() {
+  const scale = ui.view === 1 ? 1 : 0.5;
+  const fw = Math.max(160, Math.round(canvas.width * scale)), fh = Math.max(88, Math.round(canvas.height * scale));
+  if (field && field.w === fw && field.h === fh) return;
+  if (field) { gl.deleteTexture(field.t); gl.deleteFramebuffer(field.f); }
+  const t = texture(fw, fh, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR);
+  field = { t, f: framebuffer(t), w: fw, h: fh };
+}
+function draw(time) {
+  const view = ui.view;
+  if (view < 2) {
+    ensureField();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, field.f); gl.viewport(0, 0, field.w, field.h); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(PR.splat.p); const u = PR.splat.u;
+    bind(0, S.tPart[S.cur]); gl.uniform1i(u.uPart, 0); gl.uniform1i(u.uPW, S.pw);
+    gl.uniform2f(u.uWorld, WORLD_W, WORLD_H); gl.uniform1i(u.uMode, view);
+    const fs = field.w / WORLD_W;
+    const rWorld = view === 1 ? Math.max(0.5 * S.spacing, 0.8 / fs) : Math.max(2.2 * S.spacing, 2.2 / fs);
+    gl.uniform1f(u.uPoint, 2 * rWorld * fs);
+    gl.drawArrays(gl.POINTS, 0, S.cap);
+    gl.disable(gl.BLEND);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  const u = common(PR.draw);
+  bind(0, field ? field.t : S.tGather); bind(1, S.tSurf); bind(2, S.tGather); bind(3, S.tP[S.pcur]);
+  gl.uniform1i(u.uField, 0); gl.uniform1i(u.uSurf, 1); gl.uniform1i(u.uGather, 2); gl.uniform1i(u.uPres, 3);
+  gl.uniform2f(u.uCanvas, canvas.width, canvas.height); gl.uniform1f(u.uPxWorld, WORLD_W / canvas.width);
+  gl.uniform1f(u.uTime, time); gl.uniform1f(u.uThresh, 0.55); gl.uniform1i(u.uMode, view);
+  gl.uniform1f(u.uPScale, GRAVITY);
+  for (const k of ['cVoid', 'cWater', 'cLineDeep', 'cLineNear', 'cSurf', 'cKey', 'cWall', 'cWallLine', 'cSlow', 'cFast']) gl.uniform3fv(u[k], colours[k]);
+  gl.uniform3fv(u.uKind, colours.kinds);
+  const ring = { pull: 30, pour: 16, drain: 24 }[ui.tool];
+  gl.uniform4f(u.uCursor, ptr.x, ptr.y, ring || 0, ptr.over && ring && !ptr.grab ? 1 : 0);
+  tri();
+}
+
+// ───────────────────────── loop ─────────────────────────
+function frame(ms) {
+  requestAnimationFrame(frame);
+  const t = ms / 1000, dtReal = Math.min(0.1, lastT ? t - lastT : 0);
+  lastT = t;
+  resize();
+  pollReadback();
+  if (!ui.paused) {
+    acc = Math.min(acc + dtReal, 3 * TICK);
+    while (acc >= TICK) { tick(); acc -= TICK; }
+    startReadback();
+  }
+  // A pointer that has stopped moving has no velocity.
+  if (t - ptr.t > 0.06) { ptr.vx *= 0.6; ptr.vy *= 0.6; }
+  packBodies();
+  draw(t);
+  stat.frames++;
+  // A GPU that cannot keep up with the default grid gets the game's own.
+  if (auto.on && !ui.paused && dtReal > 0) {
+    auto.n++; if (auto.n > 20) auto.sum += dtReal;
+    if (auto.n === 80) {
+      auto.on = false;
+      if (auto.sum / 60 > 0.024 && ui.grid === 'fine') { ui.grid = 'game'; $('grid').value = 'game'; auto.lowered = true; init(); }
+    }
+  }
+  if (t - stat.last >= 0.5) {
+    stat.fps = stat.frames / (t - stat.last); stat.frames = 0; stat.last = t;
+    $('read').innerHTML =
+      `<span><b>${stat.alive.toLocaleString('en')}</b> particles of ${S.cap.toLocaleString('en')}</span>` +
+      `<span>grid <b>${S.nx} × ${S.ny}</b></span>` +
+      `<span><b>${Math.round(S.sub / TICK)}</b> substeps a second</span>` +
+      `<span>mean speed <b>${stat.speed.toFixed(1)}</b> px/s</span>` +
+      (stat.levels ? `<span>depth left <b>${stat.levels[0].toFixed(0)}</b> px, right <b>${stat.levels[1].toFixed(0)}</b> px</span>` : '') +
+      `<span><b>${stat.fps.toFixed(0)}</b> frames a second</span>` +
+      (auto.lowered && ui.grid === 'game' ? '<span>grid lowered to keep up</span>' : '');
+  }
+}
+function tick() {
+  stepBodies(TICK);
+  packBodies();
+  for (let s = 0; s < S.sub; s++) substep(S.dtSub);
+}
+
+// ───────────────────────── input ─────────────────────────
+function world(e) {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * WORLD_W, (e.clientY - r.top) / r.height * WORLD_H];
+}
+function bodyAt(x, y, margin) {
+  let best = null, bd = margin;
+  for (const b of bodies) { if (b.fixed) continue; const d = sdf(b, x, y)[0]; if (d < bd) { bd = d; best = b; } }
+  return best;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+  const [x, y] = world(e);
+  ptr.down = true; ptr.over = true; ptr.x = x; ptr.y = y; ptr.vx = ptr.vy = 0; ptr.t = performance.now() / 1000;
+  const tool = ui.tool;
+  if (tool === 'pull') {
+    const b = bodyAt(x, y, 8);
+    if (b) { const c = Math.cos(b.a), s = Math.sin(b.a), dx = x - b.x, dy = y - b.y; ptr.grab = { b, lx: c * dx + s * dy, ly: -s * dx + c * dy }; }
+  } else if (tool === 'drain') {
+    const b = bodyAt(x, y, 2);
+    if (b) bodies.splice(bodies.indexOf(b), 1);
+  } else if (KINDS[tool]) {
+    const loose = bodies.filter((b) => !b.fixed);
+    if (bodies.length >= MAXB && loose.length) bodies.splice(bodies.indexOf(loose[0]), 1);   // the oldest makes room
+    if (bodies.length < MAXB) { const L = 2 * S.dx + 20; bodies.push(makeBody(tool, Math.max(L, Math.min(WORLD_W - L, x)), Math.max(L, Math.min(WORLD_H - L, y)))); }
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  const [x, y] = world(e), now = performance.now() / 1000, dt = Math.max(1 / 240, now - ptr.t);
+  if (ptr.over) { const k = 0.5; ptr.vx += ((x - ptr.x) / dt - ptr.vx) * k; ptr.vy += ((y - ptr.y) / dt - ptr.vy) * k; }
+  ptr.x = x; ptr.y = y; ptr.t = now; ptr.over = true;
+});
+const release = () => { ptr.down = false; ptr.grab = null; };
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointerleave', () => { ptr.over = false; });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function setTool(t) {
+  ui.tool = t;
+  document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
+  $('hint').textContent = HINTS[t];
+}
+document.querySelectorAll('.tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+function setPaused(p) { ui.paused = p; $('pause').textContent = p ? 'Play' : 'Pause'; $('pause').setAttribute('aria-pressed', String(p)); }
+$('pause').addEventListener('click', () => setPaused(!ui.paused));
+$('reset').addEventListener('click', init);
+$('scene').addEventListener('change', (e) => { ui.scene = e.target.value; init(); });
+$('grid').addEventListener('change', (e) => { ui.grid = e.target.value; auto.on = false; auto.lowered = false; init(); });
+$('view').addEventListener('change', (e) => { ui.view = Number(e.target.value); });
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLSelectElement || e.ctrlKey || e.metaKey || e.altKey) return;
+  const tools = ['pull', 'pour', 'drain', 'ball', 'crate', 'plank', 'weight'];
+  if (e.key >= '1' && e.key <= '7') setTool(tools[Number(e.key) - 1]);
+  else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); setPaused(!ui.paused); }
+  else if (e.key === 'r' || e.key === 'R') init();
+});
+
+// The tank takes its colours from the page's theme.
+readColours();
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readColours);
+new MutationObserver(readColours).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+setTool('pull');
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
+init();
+packBodies();
+window.__demo = { stat, ui, ptr, get S() { return S; }, get bodies() { return bodies; }, get G() { return G; }, get surf() { return surf; }, init, tick, setTool, setPaused, makeBody };
+requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>
