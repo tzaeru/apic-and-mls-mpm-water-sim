@@ -17,6 +17,7 @@
   --void: #080808; --water: #121212; --line-deep: #5f5f5f; --line-near: #b9b9b9; --surface: #d7d7d7;
   --key: #080808; --ball: #cdcdcd; --crate: #a4a4a4; --plank: #8a8a8a; --weight: #646464;
   --wall: #1b1b1b; --wall-line: #a8a8a8; --dot-slow: #6a6a6a; --dot-fast: #f2f2f2;
+  --light: #3d3d3d; --light-line: #5c5c5c; --syrup: #272727; --syrup-line: #161616;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -28,6 +29,7 @@
     --void: #efe7d4; --water: #1c2a72; --line-deep: #2f45b5; --line-near: #93a8ea; --surface: #13857f;
     --key: #141414; --ball: #e4472b; --crate: #f2ae1c; --plank: #7c4b27; --weight: #3a3030;
     --wall: #8b3424; --wall-line: #141414; --dot-slow: #2f45b5; --dot-fast: #e4472b;
+    --light: #a8d8cd; --light-line: #74bdae; --syrup: #b06a14; --syrup-line: #e2a646;
   }
 }
 :root[data-theme="light"] {
@@ -37,6 +39,7 @@
   --void: #efe7d4; --water: #1c2a72; --line-deep: #2f45b5; --line-near: #93a8ea; --surface: #13857f;
   --key: #141414; --ball: #e4472b; --crate: #f2ae1c; --plank: #7c4b27; --weight: #3a3030;
   --wall: #8b3424; --wall-line: #141414; --dot-slow: #2f45b5; --dot-fast: #e4472b;
+  --light: #a8d8cd; --light-line: #74bdae; --syrup: #b06a14; --syrup-line: #e2a646;
 }
 body {
   background: var(--page); color: var(--fg); font: 400 15px/1.5 var(--sans);
@@ -86,12 +89,17 @@ code { font: 400 0.92em var(--mono); }
 <main class="wrap">
   <header class="head">
     <h1>Chained water, on the GPU</h1>
-    <p class="lede">The game's water solver moved from the CPU into WebGL2 shaders: the same steps, on a finer grid with many more particles and far less damping. Pull the water around, pour more in, drop things into it.</p>
+    <p class="lede">The game's water solver moved from the CPU into WebGL2 shaders: the same steps, on a finer grid with many more particles and far less damping. Pull the water around, pour more in (or a lighter or a thicker liquid), drop things into it.</p>
   </header>
 
   <div class="bar" role="toolbar" aria-label="Tools">
     <button class="tool" data-tool="pull" aria-pressed="true">Pull<kbd>1</kbd></button>
     <button class="tool" data-tool="pour" aria-pressed="false">Pour<kbd>2</kbd></button>
+    <select id="liquid" aria-label="Liquid to pour" title="What the Pour tool pours">
+      <option value="0">Water</option>
+      <option value="1">Light, gas-like</option>
+      <option value="2">Syrup</option>
+    </select>
     <button class="tool" data-tool="drain" aria-pressed="false">Drain<kbd>3</kbd></button>
     <span class="sep"></span>
     <button class="tool" data-tool="ball" aria-pressed="false">Ball<kbd>4</kbd></button>
@@ -115,6 +123,10 @@ code { font: 400 0.92em var(--mono); }
         <option value="dam">Dam break</option>
         <option value="basin">Basin and lip</option>
         <option value="empty">Empty tank</option>
+        <option value="dam3">Three liquids let go</option>
+        <option value="flip">Layers upside down</option>
+        <option value="vessels3">Vessels, three liquids</option>
+        <option value="blobs">One rises, one sinks</option>
       </select>
     </label>
     <label>Grid
@@ -158,6 +170,7 @@ code { font: 400 0.92em var(--mono); }
       <ol>
         <li>Particles splat mass and momentum onto the grid with a quadratic B-spline (the APIC transfer), as additive point sprites.</li>
         <li>Grid nodes take gravity and the pull of the pointer. Nodes in the shell around a loose object trade drag with it; nodes in the skin of a wall or an object have their normal velocity set.</li>
+        <li>Where there is syrup, three over-relaxed sweeps spread velocity between neighbouring nodes: its viscosity.</li>
         <li>Each node's divergence is measured, with a small target that restores the rest density.</li>
         <li>Eight red-black Gauss–Seidel sweeps solve for pressure, warm-started from the last substep and kept at zero or above.</li>
         <li>The pressure gradient is taken off the velocities. Wall nodes copy the water beside them.</li>
@@ -175,6 +188,9 @@ code { font: 400 0.92em var(--mono); }
       <h2>Different here</h2>
       <ul>
         <li>Damping. Every 1/240 s the game takes 0.3 % off the grid's velocities and 10 % off each particle's velocity gradient, so that a puzzle's water settles; it also makes the water thick. Here both start at 15 % of that, and the slider goes from none to the game's.</li>
+        <li>Two more liquids, which the game does not have. The pressure solve weighs every node by the liquid in it, so the light one (a tenth of water's density) floats and bubbles up, and syrup (1.35 times) sinks. Syrup is also viscous, and holds to the walls; the damping slider scales that viscosity with the rest.</li>
+        <li>Once either of them is in the tank, the pressure solve runs twelve over-relaxed sweeps in place of eight plain ones, and liquids that have mixed drift apart by density, 40 px/s at most. Water alone is solved as before.</li>
+        <li>Objects lose 5 % of their speed and 10 % of their spin a second to a drag of their own, in air as in water.</li>
         <li>Objects feel the water a frame or two late: their buoyancy and drag are worked out on the CPU from a read-back of the grid.</li>
         <li>Left out: the sideways push of a difference in level across an object, the slowing of a sinker by the water it shoves aside, chains, and the game's care for cracks between solids.</li>
         <li>The objects themselves run on a small impulse solver, not the game's XPBD.</li>
@@ -196,6 +212,22 @@ const TICK = 1 / 120;                      // the game's physics tick
 const RHO0 = 1;                            // water density, mass per px² (objects are relative to it)
 const MAXB = 72;                           // columns of the object texture: 64 loose objects and a scene's walls
 const PROJ_ITERS = 8;
+// Liquids: density relative to water, and kinematic viscosity (px²/s) at the full damping
+// setting. Only water is the game's.
+const LIQUIDS = [
+  { rho: 1, visc: 0 },          // water
+  { rho: 0.1, visc: 0 },        // light, gas-like
+  { rho: 1.35, visc: 500000 },  // syrup
+];
+const MATK = 8192;              // a particle's liquid rides in its stored x velocity, in steps of this
+const VISC_ITERS = 3;           // sweeps of the viscosity solve
+// The pressure solve once there is more than water in the tank: densities ten to one need
+// more than the game's eight plain sweeps, or the light liquid tears under a heavy one.
+const MIXED = { iters: 12, omega: 1.7 };
+const SLIP = 40;                // px/s that liquids a whole water-density apart drift through each other
+// Objects lose this share of their speed and spin a second, wherever they are. Engines'
+// usual small values (0.01 to 0.1 a second); a rate per second needs no rescaling here.
+const LINEAR_DRAG = 0.05, ANGULAR_DRAG = 0.1;
 const PRESETS = {                          // dx px, substeps per tick, particle texture
   game:   { dx: 8, sub: 2, pw: 512,  ph: 128 },
   fine:   { dx: 4, sub: 4, pw: 512,  ph: 512 },
@@ -211,10 +243,18 @@ const NOTES = {
   vessels: 'Pour water into one side: the pressure under the wall evens out the two levels.',
   dam: 'A column of water let go.',
   basin: 'A basin on a ledge. Fill it until it spills over the lip.',
+  dam3: 'Three columns let go at once: syrup, water and the light liquid. They end in layers, the heaviest at the bottom.',
+  flip: 'Layers in the wrong order: the light liquid under water under syrup. They turn over.',
+  vessels3: 'Syrup let go over one side, the light liquid over the other. The syrup creeps under the wall and levels out.',
+  blobs: 'A pocket of the light liquid on the floor and a block of syrup dropped in: one rises, the other sinks.',
 };
+const POUR_HINTS = [
+  'Hold to pour water at the pointer.',
+  'Hold to pour a liquid a tenth as dense as water: it floats on water and bubbles up through it.',
+  'Hold to pour syrup: a third denser than water and far thicker. It sinks under water and creeps.',
+];
 const HINTS = {
   pull: 'Drag an object to move it through the water, or drag the water itself to stir it.',
-  pour: 'Hold to pour water at the pointer.',
   drain: 'Hold to remove water at the pointer. Click an object to remove it.',
   ball: 'Click to drop a ball. It floats high.',
   crate: 'Click to drop a crate. It floats half under.',
@@ -344,6 +384,14 @@ vec2 enforceBands(vec2 v, vec2 x, ivec2 ij, float m, bool inWall) {
 }
 `;
 
+// Which liquid a particle is: stored velocities stay far below MATK, so the multiple of it
+// in the x velocity is free to carry the number.
+const MAT = `
+const float MATK = ${MATK.toFixed(1)};
+int matOf(float vx) { return int(floor(vx / MATK + 0.5)); }
+float rhoOf(int m) { return m == 1 ? ${LIQUIDS[1].rho.toFixed(3)} : m == 2 ? ${LIQUIDS[2].rho.toFixed(3)} : 1.0; }
+`;
+
 const VS_TRI = `#version 300 es
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
@@ -352,29 +400,33 @@ void main() {
 
 // Particle to grid: one point sprite per particle over its 3×3 node block. The sprite is a
 // texel wider than the block; the kernel is zero there.
-const VS_P2G = HEAD + `
+const VS_P2G = HEAD + MAT + `
 uniform sampler2D uPart; uniform sampler2D uAff; uniform int uPW;
+uniform int uOnly;                             // one liquid alone, or -1 for all
 uniform float uDx; uniform ivec2 uN;
-flat out vec4 vP; flat out vec4 vC;
+flat out vec4 vP; flat out vec4 vC; flat out float vRho;
 void main() {
   ivec2 t = ivec2(gl_VertexID % uPW, gl_VertexID / uPW);
   vP = texelFetch(uPart, t, 0); vC = texelFetch(uAff, t, 0);
-  if (vP.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; return; }
+  int mat = matOf(vP.z);
+  vP.z -= MATK * float(mat); vRho = rhoOf(mat);
+  if (vP.x < 0.0 || (uOnly >= 0 && mat != uOnly)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; return; }
   vec2 c = floor(vP.xy / uDx - 0.5) + 1.0;
   gl_Position = vec4((c + 0.5) / vec2(uN) * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = 4.0;
 }`;
 const FS_P2G = HEAD + `
 uniform float uDx; uniform float uMass;
-flat in vec4 vP; flat in vec4 vC;
+flat in vec4 vP; flat in vec4 vC; flat in float vRho;
 float bspline(float q) { q = abs(q); if (q < 0.5) return 0.75 - q * q; if (q < 1.5) { float t = 1.5 - q; return 0.5 * t * t; } return 0.0; }
-out vec4 o;
+out vec4 o;                                    // mass, momentum, weight (every particle has the same volume)
 void main() {
   vec2 d = floor(gl_FragCoord.xy) * uDx - vP.xy;      // node − particle
   float w = bspline(d.x / uDx) * bspline(d.y / uDx);
   if (w <= 0.0) discard;
-  vec2 mom = uMass * (vP.zw + vC.xy * d.x + vC.zw * d.y);
-  o = vec4(w * uMass, w * mom, w);
+  float pm = uMass * vRho;
+  vec2 mom = pm * (vP.zw + vC.xy * d.x + vC.zw * d.y);
+  o = vec4(w * pm, w * mom, w);
 }`;
 
 const MIN_COVERAGE = '0.45', CONTRACT_COVERAGE = '0.9', VOLUME_DEADBAND = '0.03', DENSITY_SHIFT_DEADBAND = '0.05', SURFACE_GAP = '0.01';
@@ -383,14 +435,15 @@ const DRAG_COEFF = 0.2, DRAG_LINEAR_SPEED = 40;   // crates/fluid/src/coupling.r
 // Normalize, pointer pull, drag, gravity, damping, speed limit, walls, objects; density error.
 const FS_FORCES = COMMON + `
 uniform sampler2D uRaw;
-uniform float uDt, uGravity, uDamp, uMaxVel;
+uniform float uDt, uGravity, uDamp, uMaxVel, uMass;
 uniform vec4 uStir; uniform vec2 uStirVel;     // x, y, radius, rate (0 = off)
-layout(location = 0) out vec4 oVel;            // vx, vy, mass, open
-layout(location = 1) out vec4 oInfo;           // density error, measured, coverage, flags (1 near an object, 2 in a wall)
+layout(location = 0) out vec4 oVel;            // vx, vy, mass, volume per mass against water's (0: a closed node)
+layout(location = 1) out vec4 oInfo;           // volume error, volume, coverage, flags (1 near an object, 2 in a wall, 4 measured)
 void main() {
   ivec2 ij = ivec2(gl_FragCoord.xy);
   vec4 raw = texelFetch(uRaw, ij, 0);
   float m = raw.x;
+  float mv = raw.w * uMass;                    // the liquid's volume here, as the mass of that much water
   vec2 v = m > 1e-10 ? raw.yz / m : vec2(0.0);
   vec2 x = vec2(ij) * uDx;
   bool has = m >= uMinMass;
@@ -454,17 +507,60 @@ void main() {
   if (near && has) v = enforceBands(v, x, ij, m, inWall);
   float cov = domainCoverage(x) * share;
   bool measured = has && open && cov >= ${MIN_COVERAGE};
-  float e = measured ? m / (uDx * uDx * uRho0 * max(cov, 1e-6)) - 1.0 : 0.0;
-  oVel = vec4(v, m, open ? 1.0 : 0.0);
-  oInfo = vec4(e, measured ? 1.0 : 0.0, cov, (near ? 1.0 : 0.0) + (inWall ? 2.0 : 0.0));
+  float e = measured ? mv / (uDx * uDx * uRho0 * max(cov, 1e-6)) - 1.0 : 0.0;
+  // A light liquid has more volume per mass, and the same pressure gradient moves it more.
+  float beta = m > 1e-10 ? clamp(mv / m, 0.5, 12.0) : 1.0;
+  oVel = vec4(v, m, open ? beta : 0.0);
+  oInfo = vec4(e, mv, cov, (near ? 1.0 : 0.0) + (inWall ? 2.0 : 0.0) + (measured ? 4.0 : 0.0));
+}`;
+
+// Viscosity, which only the syrup has. First what the sweeps need of each node.
+const FS_VISC0 = COMMON + `
+uniform sampler2D uVel, uInfo, uSyr;
+uniform float uVisc, uMass;                    // uVisc: viscosity × dt / dx², of pure syrup
+out vec4 o;                                    // strength, mass, kind (0 not in it, 1 liquid, 2 a wall, which holds the syrup)
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uVel, ij, 0), inf = texelFetch(uInfo, ij, 0);
+  if (c.w == 0.0) { o = vec4(0.0, 0.0, closedWall(ij) || mod(inf.w, 4.0) > 1.5 ? 2.0 : 0.0, 0.0); return; }
+  if (c.z < uMinMass) { o = vec4(0.0); return; }
+  float share = clamp(texelFetch(uSyr, ij, 0).w * uMass / max(inf.y, 1e-12), 0.0, 1.0);
+  o = vec4(uVisc * share, c.z, 1.0, 0.0);
+}`;
+// Then red-black sweeps of the implicit step (successive over-relaxation): every pair of neighbouring nodes trades momentum
+// in proportion to the difference of their velocities, the lesser of their strengths and
+// the lesser of their masses. Stable at any strength, and no momentum is made or lost
+// between liquid nodes; a wall takes it.
+const FS_VISC = COMMON + `
+uniform sampler2D uV, uV0, uK; uniform int uColour;
+out vec4 o;
+void main() {
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uV, ij, 0), k = texelFetch(uK, ij, 0);
+  if (((ij.x + ij.y + uColour) & 1) != 0 || k.z != 1.0 || k.x <= 0.0) { o = c; return; }
+  vec2 num = k.y * texelFetch(uV0, ij, 0).xy; float den = k.y;
+  for (int n = 0; n < 4; n++) {
+    ivec2 q = ij + (n == 0 ? ivec2(1, 0) : n == 1 ? ivec2(-1, 0) : n == 2 ? ivec2(0, 1) : ivec2(0, -1));
+    vec4 kq = texelFetch(uK, q, 0);
+    if (kq.z == 2.0) den += 2.0 * k.x * k.y;                 // a wall at rest, half a cell away
+    else if (kq.z == 1.0) { float g = min(k.x, kq.x) * min(k.y, kq.y); num += g * texelFetch(uV, q, 0).xy; den += g; }
+  }
+  // Over-relaxed, by as much as suits how stiff this node's own equation is: plain sweeps
+  // carry a change two nodes a sweep, far too slowly for a thick liquid.
+  float rj = 1.0 - k.y / den;
+  float om = min(2.0 / (1.0 + sqrt(max(1.0 - rj * rj, 1e-4))), 1.7);
+  o = vec4(wallVel(c.xy + om * (num / den - c.xy), ij), c.zw);
 }`;
 
 // Right-hand side of the pressure solve, with the volume-correcting divergence target.
 const FS_RHS = COMMON + `
 uniform sampler2D uVel, uInfo, uPrevP;
 uniform float uDt, uVolCorr;
-out vec4 o;                                    // p, rhs, 1/open neighbours, open
+out vec4 o;                                    // p, rhs, 1/sum of the edge weights, volume per mass (0: closed, -1: open air)
 vec4 V(ivec2 p) { return texelFetch(uVel, clamp(p, ivec2(0), uN - 1), 0); }
+// What a pressure difference to a neighbour counts for: nothing to a closed node, this
+// node's own volume per mass to open air, and between two wet nodes that of their mean density.
+float edge(float bc, vec4 q) { return q.w == 0.0 ? 0.0 : (q.z < uMinMass ? bc : 2.0 * bc * q.w / (bc + q.w)); }
 vec4 I(ivec2 p) { return texelFetch(uInfo, clamp(p, ivec2(0), uN - 1), 0); }
 // At least three nodes deep in every direction (up to a closed node).
 bool submerged(ivec2 ij) {
@@ -482,7 +578,7 @@ bool submerged(ivec2 ij) {
 void main() {
   ivec2 ij = ivec2(gl_FragCoord.xy);
   vec4 c = V(ij);
-  if (borderNode(ij) || c.z < uMinMass || c.w == 0.0) { o = vec4(0.0, 0.0, 0.0, c.w); return; }
+  if (borderNode(ij) || c.z < uMinMass || c.w == 0.0) { o = vec4(0.0, 0.0, 0.0, c.w == 0.0 ? 0.0 : -1.0); return; }
   vec4 r = V(ij + ivec2(1, 0)), l = V(ij - ivec2(1, 0)), d = V(ij + ivec2(0, 1)), u = V(ij - ivec2(0, 1));
   // Air neighbours take this node's velocity, so a free surface carries no divergence.
   float rx = (r.z < uMinMass && r.w > 0.0) ? c.x : r.x;
@@ -492,12 +588,12 @@ void main() {
   float div = (rx - lx + dy - uy) * 0.5 / uDx;
   float target = 0.0;
   vec4 inf = I(ij);
-  if (inf.y > 0.0) {
+  if (inf.w >= 3.5) {
     float sum = 0.0, wt = 0.0;
     for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
       float w = (a == 0 ? 2.0 : 1.0) * (b == 0 ? 2.0 : 1.0);
       vec4 q = I(ij + ivec2(a, b));
-      sum += w * q.x; wt += w * q.y;
+      sum += w * q.x; wt += q.w >= 3.5 ? w : 0.0;
     }
     float e = sum / wt;
     if (e > ${VOLUME_DEADBAND}) e -= ${VOLUME_DEADBAND};
@@ -505,73 +601,82 @@ void main() {
     else e = 0.0;
     target = uVolCorr * clamp(e, -0.5, 0.5) / uDt;
   }
-  float nOpen = r.w + l.w + d.w + u.w;
-  o = vec4(texelFetch(uPrevP, ij, 0).x, -uDx * uDx / uDt * (div - target), nOpen > 0.0 ? 1.0 / nOpen : 0.0, c.w);
+  float ws = edge(c.w, r) + edge(c.w, l) + edge(c.w, d) + edge(c.w, u);
+  o = vec4(texelFetch(uPrevP, ij, 0).x, -uDx * uDx / uDt * (div - target), ws > 0.0 ? 1.0 / ws : 0.0, c.w);
 }`;
 
 // One colour of a red-black Gauss–Seidel sweep.
 const FS_SWEEP = HEAD + `
-uniform sampler2D uP; uniform int uColour;
+uniform sampler2D uP; uniform int uColour; uniform float uOmega;
 out vec4 o;
+// Open air is at zero pressure and a closed node gives nothing: only wet neighbours add.
+float edge(float bc, float bn) { return bn > 0.0 ? 2.0 * bc * bn / (bc + bn) : 0.0; }
 void main() {
   ivec2 ij = ivec2(gl_FragCoord.xy);
   vec4 c = texelFetch(uP, ij, 0);
   if (((ij.x + ij.y + uColour) & 1) != 0 || c.z == 0.0) { o = c; return; }
   vec4 r = texelFetch(uP, ij + ivec2(1, 0), 0), l = texelFetch(uP, ij - ivec2(1, 0), 0);
   vec4 d = texelFetch(uP, ij + ivec2(0, 1), 0), u = texelFetch(uP, ij - ivec2(0, 1), 0);
-  float sum = r.w * r.x + l.w * l.x + d.w * d.x + u.w * u.x;
-  o = vec4(max(0.0, (sum + c.y) * c.z), c.yzw);   // no tension: p >= 0
+  float sum = edge(c.w, r.w) * r.x + edge(c.w, l.w) * l.x + edge(c.w, d.w) * d.x + edge(c.w, u.w) * u.x;
+  float gs = (sum + c.y) * c.z;
+  o = vec4(max(0.0, uOmega == 1.0 ? gs : c.x + uOmega * (gs - c.x)), c.yzw);   // no tension: p >= 0
 }`;
 
 const FS_GRAD = COMMON + `
 uniform sampler2D uVel, uP; uniform float uDt;
 out vec4 o;
+float edge(float bc, float bn) { return bn > 0.0 ? 2.0 * bc * bn / (bc + bn) : (bn < 0.0 ? bc : 0.0); }
 void main() {
   ivec2 ij = ivec2(gl_FragCoord.xy);
   vec4 c = texelFetch(uVel, ij, 0);
   if (borderNode(ij) || c.z < uMinMass || c.w == 0.0) { o = c; return; }
-  float pk = texelFetch(uP, ij, 0).x;
+  vec4 k = texelFetch(uP, ij, 0);
   vec4 r = texelFetch(uP, ij + ivec2(1, 0), 0), l = texelFetch(uP, ij - ivec2(1, 0), 0);
   vec4 d = texelFetch(uP, ij + ivec2(0, 1), 0), u = texelFetch(uP, ij - ivec2(0, 1), 0);
-  vec2 grad = vec2((r.w > 0.0 ? r.x : pk) - (l.w > 0.0 ? l.x : pk),
-                   (d.w > 0.0 ? d.x : pk) - (u.w > 0.0 ? u.x : pk)) * 0.5 / uDx;
-  o = vec4(wallVel(c.xy - uDt * grad, ij), c.zw);
+  // The mean of the accelerations across the two faces on each axis, each with the weight
+  // the solve gave that face: layered liquids at rest then stay at rest.
+  vec2 acc = vec2(edge(k.w, r.w) * (r.x - k.x) + edge(k.w, l.w) * (k.x - l.x),
+                  edge(k.w, d.w) * (d.x - k.x) + edge(k.w, u.w) * (k.x - u.x)) * 0.5 / uDx;
+  o = vec4(wallVel(c.xy - uDt * acc, ij), c.zw);
 }`;
 
 // Closed nodes take the water beside them (free slip), objects set their skin again, and
 // the over-density for the separation shift is worked out.
 const FS_POST = COMMON + `
 uniform sampler2D uVel, uInfo;
-out vec4 o;                                    // vx, vy, over-density, mass
-float overOf(float m) { return max(0.0, m / (uDx * uDx * uRho0) - (1.0 + ${DENSITY_SHIFT_DEADBAND})); }
+layout(location = 0) out vec4 o;               // for the particles: vx, vy, over-density, density against water's (0: nothing there)
+layout(location = 1) out vec4 oRead;           // for the objects' side on the CPU, and the grid views: vx, vy, volume, mass
+float overOf(float mv) { return max(0.0, mv / (uDx * uDx * uRho0) - (1.0 + ${DENSITY_SHIFT_DEADBAND})); }
 void main() {
   ivec2 ij = ivec2(gl_FragCoord.xy);
-  vec4 c = texelFetch(uVel, ij, 0);
+  vec4 c = texelFetch(uVel, ij, 0), inf = texelFetch(uInfo, ij, 0);
   vec2 v = c.xy;
-  float over = c.z > 1e-10 ? overOf(c.z) : 0.0;
+  float over = inf.y > 1e-10 ? overOf(inf.y) : 0.0;
   if (!borderNode(ij) && c.w == 0.0) {
     float ms = 0.0, os = 0.0, cnt = 0.0; vec2 ps = vec2(0.0);
     for (int k = 0; k < 4; k++) {
       ivec2 d = k == 0 ? ivec2(1, 0) : k == 1 ? ivec2(-1, 0) : k == 2 ? ivec2(0, 1) : ivec2(0, -1);
       vec4 q = texelFetch(uVel, ij + d, 0);
-      if (q.w > 0.0 && q.z >= uMinMass) { ms += q.z; ps += q.z * q.xy; os += overOf(q.z); cnt += 1.0; }
+      if (q.w > 0.0 && q.z >= uMinMass) { ms += q.z; ps += q.z * q.xy; os += overOf(texelFetch(uInfo, ij + d, 0).y); cnt += 1.0; }
     }
     if (c.z >= uMinMass) { if (ms > 0.0) v = ps / ms; v = wallVel(v, ij); }
     if (cnt > 0.0) over = os / cnt;
   }
-  float flags = texelFetch(uInfo, ij, 0).w;
+  float flags = mod(inf.w, 4.0);
   if (flags > 0.5 && c.z >= uMinMass) v = enforceBands(v, vec2(ij) * uDx, ij, c.z, flags > 1.5);
-  o = vec4(v, over, c.z);
+  o = vec4(v, over, c.z >= uMinMass && inf.y > 0.0 ? c.z / inf.y : 0.0);
+  oRead = vec4(v, inf.y, c.z);
 }`;
 
 // Grid to particle, advection, separation shift, objects, pouring and draining.
-const FS_G2P = COMMON + `
+const FS_G2P = COMMON + MAT + `
 uniform sampler2D uPart, uAff, uGather;
-uniform float uDt, uMaxVel, uAffScale, uShift;
+uniform float uDt, uMaxVel, uAffScale, uShift, uSlip;
 uniform uint uSeed;
 uniform vec4 uEmit; uniform vec2 uEmitVel;     // x, y, radius, chance per unused slot
+uniform int uEmitMat;                          // the liquid poured
 uniform vec4 uErase;                           // x, y, radius, on
-layout(location = 0) out vec4 oP;              // x, y, vx, vy   (x < 0: unused slot)
+layout(location = 0) out vec4 oP;              // x, y, vx + MATK × liquid, vy   (x < 0: unused slot)
 layout(location = 1) out vec4 oC;              // affine matrix, columns
 uint pcg(uint v) {
   uint s = v * 747796405u + 2891336453u;
@@ -639,7 +744,7 @@ void main() {
       if (rnd(id) < uEmit.w) {
         float a = 6.2831853 * rnd(id + 1u);
         vec2 pos = clamp(uEmit.xy + uEmit.z * sqrt(rnd(id + 2u)) * vec2(cos(a), sin(a)), lo, hi);
-        if (insideBody(pos) < 0) oP = vec4(pos, uEmitVel);
+        if (insideBody(pos) < 0) oP = vec4(pos, clamp(uEmitVel, vec2(-1500.0), vec2(1500.0)) + vec2(MATK * float(uEmitMat), 0.0));
       }
     }
     return;
@@ -651,6 +756,7 @@ void main() {
   vec3 dwy = vec3(f.y - 1.5, -2.0 * (f.y - 1.0), f.y - 0.5);
   vec2 d0 = b * uDx - p.xy;
   vec2 nv = vec2(0.0), c0 = vec2(0.0), c1 = vec2(0.0), go = vec2(0.0);
+  vec2 above = vec2(0.0), below = vec2(0.0);     // density on the row of nodes over and under the particle: sum, weight
   ivec2 bi = ivec2(b);
   for (int jj = 0; jj < 3; jj++) for (int ii = 0; ii < 3; ii++) {
     ivec2 nd = bi + ivec2(ii, jj);
@@ -662,10 +768,19 @@ void main() {
     c0 += wv * (d0.x + float(ii) * uDx);
     c1 += wv * (d0.y + float(jj) * uDx);
     go += q.z * vec2(dwx[ii] * wy[jj], wx[ii] * dwy[jj]);
+    if (q.w > 0.0) { if (jj == 0) above += wx[ii] * vec2(q.w, 1.0); else if (jj == 2) below += wx[ii] * vec2(q.w, 1.0); }
   }
   float s2 = dot(nv, nv);
   if (s2 > uMaxVel * uMaxVel) nv *= uMaxVel / sqrt(s2);
   vec2 pos = p.xy + nv * uDt - uShift * go;      // the shift is a pure position change
+  // Every liquid at a node moves with the node, so two that have mixed would stay mixed.
+  // A particle with denser liquid both over and under it drifts up, one with lighter on
+  // both sides drifts down: in a mixture the two flows cancel. A clean boundary between two
+  // liquids, whichever way up, has the particle's own kind on one side and feels nothing.
+  int mat = matOf(p.z); float rho = rhoOf(mat);
+  float ra = above.y > 0.2 ? above.x / above.y : 0.0;      // open air is lighter than anything
+  float rb = below.y > 0.2 ? below.x / below.y : 1e3;      // and a floor denser
+  pos.y += uSlip * (max(0.0, min(rho - ra, rho - rb)) - max(0.0, min(ra - rho, rb - rho)));
   pos = clamp(pos, lo, hi);
   // Objects. A particle that ran into one is stopped where its path went in; one an
   // object moved onto takes the nearest way out. A wall takes the particle's velocity
@@ -698,34 +813,36 @@ void main() {
     if (s2 > uMaxVel * uMaxVel) nv *= uMaxVel / sqrt(s2);
   }
   if (uErase.w > 0.0 && distance(pos, uErase.xy) < uErase.z) { oP = vec4(-1.0, -1.0, 0.0, 0.0); oC = vec4(0.0); return; }
-  oP = vec4(pos, nv);
+  oP = vec4(pos, nv.x + MATK * float(mat), nv.y);
   oC = vec4(c0, c1) * uAffScale;
 }`;
 
 // Drawing: particles become a smooth field, then one pass draws the tank.
-const VS_SPLAT = HEAD + `
-uniform sampler2D uPart; uniform int uPW; uniform vec2 uWorld; uniform float uPoint;
-flat out vec2 vV;
+const VS_SPLAT = HEAD + MAT + `
+uniform sampler2D uPart; uniform int uPW; uniform vec2 uWorld; uniform float uPoint; uniform int uMode;
+flat out vec3 vQ;                              // is it the light liquid, is it syrup, and the view's number: vy or speed
 void main() {
   vec4 p = texelFetch(uPart, ivec2(gl_VertexID % uPW, gl_VertexID / uPW), 0);
-  vV = p.zw;
+  int mat = matOf(p.z); vec2 vel = vec2(p.z - MATK * float(mat), p.w);
+  vQ = vec3(mat == 1 ? 1.0 : 0.0, mat == 2 ? 1.0 : 0.0, uMode == 1 ? length(vel) : vel.y);
   if (p.x < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; return; }
   gl_Position = vec4(p.x / uWorld.x * 2.0 - 1.0, 1.0 - p.y / uWorld.y * 2.0, 0.0, 1.0);
   gl_PointSize = uPoint;
 }`;
 const FS_SPLAT = HEAD + `
-uniform int uMode; flat in vec2 vV; out vec4 o;
+uniform int uMode; flat in vec3 vQ; out vec4 o;
 void main() {
   vec2 c = gl_PointCoord * 2.0 - 1.0;
   float q2 = dot(c, c);
   if (q2 >= 1.0) discard;
   float k = uMode == 1 ? smoothstep(1.0, 0.55, sqrt(q2)) : (1.0 - q2) * (1.0 - q2);
-  o = vec4(k, k * vV, k);
+  o = vec4(k, k * vQ);
 }`;
 const FS_DRAW = COMMON + `
 uniform sampler2D uField, uSurf, uGather, uPres;
 uniform vec2 uCanvas; uniform float uPxWorld, uTime, uThresh, uPScale; uniform int uMode;
 uniform vec3 cVoid, cWater, cLineDeep, cLineNear, cSurf, cKey, cWall, cWallLine, cSlow, cFast;
+uniform vec3 cLight, cLightLine, cSyrup, cSyrupLine;
 uniform vec3 uKind[4];
 uniform vec4 uCursor;                          // x, y, radius, on
 out vec4 o;
@@ -785,21 +902,26 @@ void main() {
     float facing = nearS * smoothstep(0.25, 0.65, dot(gF / gr, nS));
     float sdist = (F - mix(uThresh, 0.1, nearS)) / gr;   // canvas px inside the surface
     float inside = clamp(sdist + 0.5, 0.0, 1.0);
-    vec2 vel = f.yz / max(F, 1e-3);
+    vec3 q = f.yzw / max(F, 1e-3);               // share of the light liquid, of syrup, vertical velocity
+    vec2 share = clamp(q.xy, 0.0, 1.0);
     float depth = max(p.y - texture(uSurf, vec2(p.x / uWorld.x, 0.5)).r, 0.0);
     // The game's water: a dark body filled with horizontal parallel lines, light near the surface.
+    // The other two liquids are the same drawing in their own inks; syrup's lines lie stiller.
     const float PITCH = 6.5;
-    float wob = clamp(vel.y * 0.010, -2.2, 2.2) + 0.45 * sin(p.x * 0.05 + uTime * 1.1);
+    float wob = clamp(q.z * 0.010, -2.2, 2.2) + 0.45 * (1.0 - 0.8 * share.y) * sin(p.x * 0.05 + uTime * 1.1);
     float dl = abs(fract((p.y + wob) / PITCH) - 0.5) * PITCH;
     float hw = max(0.45, 0.6 * px);
     float line = 1.0 - smoothstep(hw - 0.6 * px, hw + 0.6 * px, dl);
-    vec3 w = mix(cWater, mix(cLineDeep, cLineNear, exp(-depth / 70.0)), line * 0.9);
+    vec3 body = mix(mix(cWater, cLight, share.x), cSyrup, share.y);
+    vec3 ink = mix(mix(mix(cLineDeep, cLineNear, exp(-depth / 70.0)), cLightLine, share.x), cSyrupLine, share.y);
+    vec3 w = mix(body, ink, line * 0.9);
     w = mix(w, cSurf, (1.0 - smoothstep(1.3, 2.5, sdist)) * (1.0 - facing));
     col = mix(col, w, inside);
   } else if (uMode == 1) {
     vec4 f = texture(uField, uv);
-    float sp = length(f.yz / max(f.x, 1e-3));
-    col = mix(col, mix(cSlow, cFast, clamp(sp / 600.0, 0.0, 1.0)), clamp(f.x, 0.0, 1.0));
+    vec3 q = f.yzw / max(f.x, 1e-3);             // share of the light liquid, of syrup, speed
+    vec3 slow = mix(mix(cSlow, cLightLine, clamp(q.x, 0.0, 1.0)), cSyrupLine, clamp(q.y, 0.0, 1.0));
+    col = mix(col, mix(slow, cFast, clamp(q.z / 600.0, 0.0, 1.0)), clamp(f.x, 0.0, 1.0));
   } else {
     ivec2 nd = clamp(ivec2(floor(p / uDx + 0.5)), ivec2(0), uN - 1);
     vec4 G = texelFetch(uGather, nd, 0); vec4 P = texelFetch(uPres, nd, 0);
@@ -892,6 +1014,7 @@ try {
     p2g: program(VS_P2G, FS_P2G), forces: program(VS_TRI, FS_FORCES), rhs: program(VS_TRI, FS_RHS),
     sweep: program(VS_TRI, FS_SWEEP), grad: program(VS_TRI, FS_GRAD), post: program(VS_TRI, FS_POST),
     g2p: program(VS_TRI, FS_G2P), splat: program(VS_SPLAT, FS_SPLAT), draw: program(VS_TRI, FS_DRAW),
+    visc0: program(VS_TRI, FS_VISC0), visc: program(VS_TRI, FS_VISC),
   };
 } catch (e) { fail('The shaders did not compile on this GPU: ' + e.message); return; }
 const vao = gl.createVertexArray();
@@ -902,10 +1025,10 @@ gl.clearColor(0, 0, 0, 0);
 // ───────────────────────── state ─────────────────────────
 let S = null;             // the fluid: textures, sizes
 let bodies = [];          // objects, walls first
-let G = null;             // last grid read-back: vx, vy, over, mass per node
+let G = null;             // last grid read-back: vx, vy, volume (as the mass of that much water), mass per node
 let surf = null, surfDraw = null;   // water surface height per grid column: measured, and for drawing
 const bodyBuf = new Float32Array(MAXB * 5 * 4), tBody = tex32(MAXB, 5);
-const ui = { tool: 'pull', view: 0, paused: false, scene: 'vessels', grid: 'fine', damping: 0.15, limit: 16 };
+const ui = { tool: 'pull', view: 0, paused: false, scene: 'vessels', grid: 'fine', damping: 0.15, limit: 16, liquid: 0 };
 const ptr = { down: false, x: 0, y: 0, vx: 0, vy: 0, over: false, grab: null, t: 0 };
 const stat = { alive: 0, fps: 60, speed: 0, frames: 0, last: 0, levels: null };
 let emitCarry = 0, seed = 1, acc = 0, lastT = 0, colours = null, field = null;
@@ -937,6 +1060,15 @@ function sceneOf(name, dx) {
   if (name === 'dam') return { water: [[L, 150, 330, B]], bodies: [makeBody('crate', 560, B - 18), makeBody('crate', 600, B - 18), makeBody('crate', 580, B - 54), makeBody('ball', 720, B - 16)] };
   if (name === 'basin') return { water: [[L, 312, 348, 360]], bodies: [makeWall((L + 380) / 2, 376, (380 - L) / 2, 16), makeWall(364, 330, 16, 30), makeBody('ball', 180, 290), makeBody('crate', 640, B - 18)] };
   if (name === 'empty') return { water: [], bodies: [] };
+  // Scenes for the three liquids. Beside the water they hold blocks of the other two:
+  // [liquid, x0, y0, x1, y1].
+  if (name === 'dam3') return { water: [[405, 180, 555, B]], liquids: [[2, 120, 180, 270, B], [1, 690, 180, 840, B]], bodies: [makeBody('ball', 338, B - 16), makeBody('crate', 622, B - 18)] };
+  if (name === 'flip') return { water: [[L, 320, R, 420]], liquids: [[1, L, 420, R, B], [2, L, 220, R, 320]], bodies: [makeBody('ball', 300, 200), makeBody('plank', 640, 210)] };
+  if (name === 'vessels3') {
+    const top = WORLD_H / 2, bottom = WORLD_H - 60, level = WORLD_H * 0.75;
+    return { water: [[L, level, R, B]], liquids: [[2, 120, 150, 360, level], [1, 600, 150, 840, level]], bodies: [makeWall(WORLD_W / 2, (top + bottom) / 2, 16, (bottom - top) / 2)] };
+  }
+  if (name === 'blobs') return { water: [[L, 300, R, 430], [L, 430, 220, B], [380, 430, R, B]], liquids: [[1, 220, 430, 380, B], [2, 600, 130, 760, 250]], bodies: [makeBody('ball', 300, 276), makeBody('crate', 480, 276)] };
   return { water: [[L, 300, R, B]], bodies: [makeBody('ball', 250, 276), makeBody('crate', 480, 276), makeBody('plank', 705, 286)] };
 }
 
@@ -951,7 +1083,9 @@ function init(opts) {
   const part = new Float32Array(cap * 4).fill(0);
   for (let i = 0; i < cap; i++) { part[i * 4] = -1; part[i * 4 + 1] = -1; }
   let n = 0;
-  for (const [x0, y0, x1, y1] of sc.water) {
+  // opts.extra, for tests: more blocks, each of one liquid: [liquid, x0, y0, x1, y1].
+  const blocks = sc.water.map((r) => [0].concat(r)).concat(sc.liquids || [], (opts && opts.extra) || []);
+  for (const [mat, x0, y0, x1, y1] of blocks) {
     const cols = Math.max(1, Math.round((x1 - x0) / spacing)), rows = Math.max(1, Math.round((y1 - y0) / spacing));
     const sx = (x1 - x0) / cols, sy = (y1 - y0) / rows;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols && n < cap; c++) {
@@ -959,27 +1093,31 @@ function init(opts) {
       const x = x0 + (c + 0.5) * sx + (((k * 7 + 3) % 17) / 17 - 0.5) * sx * 0.3;
       const y = y0 + (r + 0.5) * sy + (((k * 13 + 5) % 19) / 19 - 0.5) * sy * 0.3;
       if (bodies.some((b) => b.fixed && sdf(b, x, y)[0] < 0.5)) continue;
-      part[n * 4] = x; part[n * 4 + 1] = y; n++;
+      part[n * 4] = x; part[n * 4 + 1] = y; part[n * 4 + 2] = MATK * mat; n++;
     }
   }
   const tPart = [tex32(pw, ph, part), tex32(pw, ph, part)], tAff = [tex32(pw, ph), tex32(pw, ph)];
   const tRaw = tex32(nx, ny), tVel = [tex32(nx, ny), tex32(nx, ny)], tInfo = tex32(nx, ny);
-  const tP = [tex32(nx, ny), tex32(nx, ny)], tGather = tex32(nx, ny);
+  const tP = [tex32(nx, ny), tex32(nx, ny)], tGather = tex32(nx, ny), tRead = tex32(nx, ny);
+  const tSyr = tex32(nx, ny), tK = tex32(nx, ny), tVis = [tex32(nx, ny), tex32(nx, ny)];
   const tSurf = texture(nx, 1, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR, new Float32Array(nx).fill(WORLD_H));
   const dtSub = TICK / pre.sub;
   S = {
     dx, nx, ny, pw, ph, cap, spacing, mass, sub: pre.sub, dtSub,
     maxVel: Math.min(1536, 0.8 * dx / dtSub), minMass: 1.3e-5 * mass,
-    tPart, tAff, tRaw, tVel, tInfo, tP, tGather, tSurf, cur: 0, pcur: 0,
+    tPart, tAff, tRaw, tVel, tInfo, tP, tGather, tRead, tSurf, tSyr, tK, tVis, cur: 0, pcur: 0,
+    syrup: blocks.some((b) => b[0] === 2),     // the viscosity passes run only once there is syrup
+    mixed: blocks.some((b) => b[0] !== 0),     // and the pressure solve works harder once there is more than water
     fPart: [framebuffer(tPart[0], tAff[0]), framebuffer(tPart[1], tAff[1])],
     fRaw: framebuffer(tRaw), fForces: framebuffer(tVel[0], tInfo), fVel1: framebuffer(tVel[1]),
-    fP: [framebuffer(tP[0]), framebuffer(tP[1])], fGather: framebuffer(tGather),
+    fP: [framebuffer(tP[0]), framebuffer(tP[1])], fGather: framebuffer(tGather, tRead), fRead: framebuffer(tRead),
+    fSyr: framebuffer(tSyr), fK: framebuffer(tK), fVis: [framebuffer(tVis[0]), framebuffer(tVis[1])],
     pbo: gl.createBuffer(), rb: new Float32Array(nx * ny * 4), pending: null,
-    all: [tPart[0], tPart[1], tAff[0], tAff[1], tRaw, tVel[0], tVel[1], tInfo, tP[0], tP[1], tGather, tSurf],
+    all: [tPart[0], tPart[1], tAff[0], tAff[1], tRaw, tVel[0], tVel[1], tInfo, tP[0], tP[1], tGather, tSurf, tRead, tSyr, tK, tVis[0], tVis[1]],
   };
   applyDamping();
   // New float textures hold nothing defined: zero the ones read before they are written.
-  for (const f of [S.fP[0], S.fP[1], S.fGather, S.fVel1, S.fRaw]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); }
+  for (const f of [S.fP[0], S.fP[1], S.fGather, S.fVel1, S.fRaw, S.fSyr]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); }
   for (const f of S.fPart) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); }
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, S.pbo);
   gl.bufferData(gl.PIXEL_PACK_BUFFER, nx * ny * 16, gl.STREAM_READ);
@@ -995,7 +1133,7 @@ function common(pr) {
   gl.useProgram(pr.p);
   const u = pr.u;
   gl.uniform1f(u.uDx, S.dx); gl.uniform2i(u.uN, S.nx, S.ny); gl.uniform2f(u.uWorld, WORLD_W, WORLD_H);
-  gl.uniform1f(u.uMinMass, S.minMass); gl.uniform1f(u.uRho0, RHO0);
+  gl.uniform1f(u.uMinMass, S.minMass); gl.uniform1f(u.uRho0, RHO0); gl.uniform1f(u.uMass, S.mass);
   gl.uniform1i(u.uNB, bodies.length);
   bind(6, tBody); gl.uniform1i(u.uBody, 6);
   return u;
@@ -1020,7 +1158,7 @@ function applyDamping() {
   S.affDamp = 1 - Math.pow(1 - 0.1 * k, 1 / rate);
 }
 
-function substep(dt) {
+function substep(dt, first) {
   let u;
   gl.viewport(0, 0, S.nx, S.ny);
   // 1. particle to grid
@@ -1030,7 +1168,16 @@ function substep(dt) {
   bind(0, S.tPart[S.cur]); bind(1, S.tAff[S.cur]);
   gl.uniform1i(u.uPart, 0); gl.uniform1i(u.uAff, 1); gl.uniform1i(u.uPW, S.pw);
   gl.uniform1f(u.uDx, S.dx); gl.uniform2i(u.uN, S.nx, S.ny); gl.uniform1f(u.uMass, S.mass);
+  gl.uniform1i(u.uOnly, -1);
   gl.drawArrays(gl.POINTS, 0, S.cap);
+  const viscous = S.syrup && ui.damping > 0;
+  if (viscous && first) {
+    // The syrup once more, alone: its share of each node is the node's viscosity. Once a
+    // tick is enough: it moves less than a cell in that time, and the pass is not cheap.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, S.fSyr); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1i(u.uOnly, 2);
+    gl.drawArrays(gl.POINTS, 0, S.cap);
+  }
   gl.disable(gl.BLEND);
   // 2. forces, walls, objects
   gl.bindFramebuffer(gl.FRAMEBUFFER, S.fForces);
@@ -1041,16 +1188,34 @@ function substep(dt) {
   const sv = Math.hypot(ptr.vx, ptr.vy), sk = sv > 700 ? 700 / sv : 1;
   gl.uniform2f(u.uStirVel, ptr.vx * sk, ptr.vy * sk);
   tri();
+  // 2b. viscosity, where there is syrup: an implicit step, by red-black sweeps
+  let vel = S.tVel[0];
+  if (viscous) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, S.fK);
+    u = common(PR.visc0); bind(0, S.tVel[0]); bind(1, S.tInfo); bind(2, S.tSyr);
+    gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uInfo, 1); gl.uniform1i(u.uSyr, 2);
+    gl.uniform1f(u.uVisc, LIQUIDS[2].visc * ui.damping * dt / (S.dx * S.dx));
+    tri();
+    u = common(PR.visc); bind(1, S.tVel[0]); bind(2, S.tK);
+    gl.uniform1i(u.uV, 0); gl.uniform1i(u.uV0, 1); gl.uniform1i(u.uK, 2);
+    for (let k = 0; k < VISC_ITERS * 2; k++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, S.fVis[k & 1]); bind(0, vel);
+      gl.uniform1i(u.uColour, k & 1);
+      tri();
+      vel = S.tVis[k & 1];
+    }
+  }
   // 3. divergence and its target
   gl.bindFramebuffer(gl.FRAMEBUFFER, S.fP[1 - S.pcur]);
-  u = common(PR.rhs); bind(0, S.tVel[0]); bind(1, S.tInfo); bind(2, S.tP[S.pcur]);
+  u = common(PR.rhs); bind(0, vel); bind(1, S.tInfo); bind(2, S.tP[S.pcur]);
   gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uInfo, 1); gl.uniform1i(u.uPrevP, 2);
   gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uVolCorr, 0.05);
   tri();
   // 4. pressure: red-black Gauss–Seidel
   let a = 1 - S.pcur, b = S.pcur;
   gl.useProgram(PR.sweep.p); gl.uniform1i(PR.sweep.u.uP, 0);
-  for (let k = 0; k < PROJ_ITERS * 2; k++) {
+  gl.uniform1f(PR.sweep.u.uOmega, S.mixed ? MIXED.omega : 1);
+  for (let k = 0; k < (S.mixed ? MIXED.iters : PROJ_ITERS) * 2; k++) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, S.fP[b]); bind(0, S.tP[a]);
     gl.uniform1i(PR.sweep.u.uColour, k & 1);
     tri();
@@ -1059,7 +1224,7 @@ function substep(dt) {
   S.pcur = a;
   // 5. take the pressure gradient off
   gl.bindFramebuffer(gl.FRAMEBUFFER, S.fVel1);
-  u = common(PR.grad); bind(0, S.tVel[0]); bind(1, S.tP[S.pcur]);
+  u = common(PR.grad); bind(0, vel); bind(1, S.tP[S.pcur]);
   gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uP, 1); gl.uniform1f(u.uDt, dt);
   tri();
   // 6. walls and objects again; over-density
@@ -1074,7 +1239,7 @@ function substep(dt) {
   gl.uniform1i(u.uPart, 0); gl.uniform1i(u.uAff, 1); gl.uniform1i(u.uGather, 2);
   gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uMaxVel, S.maxVel);
   gl.uniform1f(u.uAffScale, 4 / (S.dx * S.dx) * (1 - S.affDamp));
-  gl.uniform1f(u.uShift, 0.5 * S.dx);
+  gl.uniform1f(u.uShift, 0.5 * S.dx); gl.uniform1f(u.uSlip, SLIP * dt);
   seed = (seed + 1) >>> 0; gl.uniform1ui(u.uSeed, seed);
   let chance = 0;
   if (ptr.down && ui.tool === 'pour') {
@@ -1083,8 +1248,10 @@ function substep(dt) {
     const dead = S.cap - stat.alive;
     if (dead > 0) { chance = Math.min(1, emitCarry / dead); stat.alive += Math.min(dead, emitCarry); }
     emitCarry = 0;
+    if (chance > 0 && ui.liquid === 2) S.syrup = true;
+    if (chance > 0 && ui.liquid !== 0) S.mixed = true;
   }
-  gl.uniform4f(u.uEmit, ptr.x, ptr.y, 16, chance);
+  gl.uniform4f(u.uEmit, ptr.x, ptr.y, 16, chance); gl.uniform1i(u.uEmitMat, ui.liquid);
   gl.uniform2f(u.uEmitVel, ptr.vx * 0.4, 300 + ptr.vy * 0.4);
   gl.uniform4f(u.uErase, ptr.x, ptr.y, 24, ptr.down && ui.tool === 'drain' ? 1 : 0);
   tri();
@@ -1094,7 +1261,7 @@ function substep(dt) {
 // ───────────────────────── read-back: what the objects feel ─────────────────────────
 function startReadback() {
   if (S.pending) return;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fGather);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.fRead);
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, S.pbo);
   gl.readPixels(0, 0, S.nx, S.ny, gl.RGBA, gl.FLOAT, 0);
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -1112,15 +1279,15 @@ function pollReadback() {
   G = S.rb;
   // Particle count, mean speed and the surface height of every column.
   const { nx, ny, dx } = S, full = dx * dx * RHO0;
-  let msum = 0, psum = 0;
-  for (let k = 0; k < nx * ny; k++) { const m = G[k * 4 + 3]; msum += m; psum += m * Math.hypot(G[k * 4], G[k * 4 + 1]); }
-  if (!ptr.down || ui.tool !== 'pour') stat.alive = Math.round(msum / S.mass);
+  let msum = 0, psum = 0, vsum = 0;
+  for (let k = 0; k < nx * ny; k++) { const m = G[k * 4 + 3]; msum += m; vsum += G[k * 4 + 2]; psum += m * Math.hypot(G[k * 4], G[k * 4 + 1]); }
+  if (!ptr.down || ui.tool !== 'pour') stat.alive = Math.round(vsum / S.mass);
   stat.speed = msum > 0 ? psum / msum : 0;
   for (let i = 0; i < nx; i++) {
     let y = WORLD_H;
     for (let j = 2; j < ny - 3; j++) {
-      const m = G[(j * nx + i) * 4 + 3];
-      if (m >= 0.5 * full && G[((j + 1) * nx + i) * 4 + 3] >= 0.5 * full) { y = (j - Math.min(1, m / full) + 0.5) * dx; break; }
+      const m = G[(j * nx + i) * 4 + 2];       // by volume: any liquid makes a surface
+      if (m >= 0.5 * full && G[((j + 1) * nx + i) * 4 + 2] >= 0.5 * full) { y = (j - Math.min(1, m / full) + 0.5) * dx; break; }
     }
     surf[i] = y;
   }
@@ -1135,7 +1302,7 @@ function pollReadback() {
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, nx, 1, gl.RED, gl.FLOAT, surfDraw);
   // Communicating vessels: the depth of the water on either side of the wall.
   const wall = bodies.find((b) => b.fixed);
-  if (ui.scene === 'vessels' && wall) {
+  if (ui.scene.startsWith('vessels') && wall) {
     const depth = (x0, x1) => {
       const v = Array.from(surf.subarray(Math.ceil(x0 / dx), Math.floor(x1 / dx) + 1)).sort((a, b) => a - b);
       return Math.max(0, WORLD_H - 2 * dx - v[v.length >> 1]);
@@ -1160,8 +1327,11 @@ function nodeOpen(i, j, near) {
   }
   return !(inside > 0 && (deep || inside >= 2 || wallZone(i, j) || gm(i, j) < S.minMass));
 }
-// Density at a node, capped at rest.
-function capped(i, j) { const m = gm(i, j); return m > S.minMass ? Math.min(m / (S.dx * S.dx), RHO0) : 0; }
+// Density at a node: how full it is, capped at full, times what the liquid in it weighs.
+function capped(i, j) {
+  const k = (j * S.nx + i) * 4, m = G[k + 3], v = G[k + 2];
+  return m > S.minMass && v > 0 ? Math.min(v / (S.dx * S.dx), RHO0) * (m / v) : 0;
+}
 function aabb(b) {
   if (b.type === 0) return [b.x - b.r, b.y - b.r, b.x + b.r, b.y + b.r];
   const c = Math.abs(Math.cos(b.a)), s = Math.abs(Math.sin(b.a)), ex = c * b.hx + s * b.hy, ey = s * b.hx + c * b.hy;
@@ -1384,7 +1554,10 @@ function stepBodies(dt) {
     b.near = bodies.filter((c) => Math.abs(c.x - b.x) < reach + c.rad && Math.abs(c.y - b.y) < reach + c.rad);
     buoyancy(b, dt); dragBody(b);
   }
+  // A little drag on every object, in air as in water: it takes some energy out and steadies things.
+  const kl = 1 / (1 + LINEAR_DRAG * dt), ka = 1 / (1 + ANGULAR_DRAG * dt);
   for (const b of loose) {
+    b.vx *= kl; b.vy *= kl; b.w *= ka;
     const sp = Math.hypot(b.vx, b.vy);
     if (sp > 1500) { b.vx *= 1500 / sp; b.vy *= 1500 / sp; }
     b.w = Math.max(-30, Math.min(30, b.w));
@@ -1401,6 +1574,7 @@ function readColours() {
   colours = {
     cVoid: c('--void'), cWater: c('--water'), cLineDeep: c('--line-deep'), cLineNear: c('--line-near'), cSurf: c('--surface'),
     cKey: c('--key'), cWall: c('--wall'), cWallLine: c('--wall-line'), cSlow: c('--dot-slow'), cFast: c('--dot-fast'),
+    cLight: c('--light'), cLightLine: c('--light-line'), cSyrup: c('--syrup'), cSyrupLine: c('--syrup-line'),
     kinds: [].concat(c('--ball'), c('--crate'), c('--plank'), c('--weight')),
   };
 }
@@ -1434,12 +1608,12 @@ function draw(time) {
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
   const u = common(PR.draw);
-  bind(0, field ? field.t : S.tGather); bind(1, S.tSurf); bind(2, S.tGather); bind(3, S.tP[S.pcur]);
+  bind(0, field ? field.t : S.tRead); bind(1, S.tSurf); bind(2, S.tRead); bind(3, S.tP[S.pcur]);
   gl.uniform1i(u.uField, 0); gl.uniform1i(u.uSurf, 1); gl.uniform1i(u.uGather, 2); gl.uniform1i(u.uPres, 3);
   gl.uniform2f(u.uCanvas, canvas.width, canvas.height); gl.uniform1f(u.uPxWorld, WORLD_W / canvas.width);
   gl.uniform1f(u.uTime, time); gl.uniform1f(u.uThresh, 0.55); gl.uniform1i(u.uMode, view);
   gl.uniform1f(u.uPScale, GRAVITY);
-  for (const k of ['cVoid', 'cWater', 'cLineDeep', 'cLineNear', 'cSurf', 'cKey', 'cWall', 'cWallLine', 'cSlow', 'cFast']) gl.uniform3fv(u[k], colours[k]);
+  for (const k of ['cVoid', 'cWater', 'cLineDeep', 'cLineNear', 'cSurf', 'cKey', 'cWall', 'cWallLine', 'cSlow', 'cFast', 'cLight', 'cLightLine', 'cSyrup', 'cSyrupLine']) gl.uniform3fv(u[k], colours[k]);
   gl.uniform3fv(u.uKind, colours.kinds);
   const ring = { pull: 30, pour: 16, drain: 24 }[ui.tool];
   gl.uniform4f(u.uCursor, ptr.x, ptr.y, ring || 0, ptr.over && ring && !ptr.grab ? 1 : 0);
@@ -1486,7 +1660,7 @@ function frame(ms) {
 function tick() {
   stepBodies(TICK);
   packBodies();
-  for (let s = 0; s < S.sub; s++) substep(S.dtSub);
+  for (let s = 0; s < S.sub; s++) substep(S.dtSub, s === 0);
 }
 
 // ───────────────────────── input ─────────────────────────
@@ -1537,7 +1711,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 function setTool(t) {
   ui.tool = t;
   document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
-  $('hint').textContent = HINTS[t];
+  $('hint').textContent = t === 'pour' ? POUR_HINTS[ui.liquid] : HINTS[t];
 }
 document.querySelectorAll('.tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 function setPaused(p) { ui.paused = p; $('pause').textContent = p ? 'Play' : 'Pause'; $('pause').setAttribute('aria-pressed', String(p)); }
@@ -1547,6 +1721,7 @@ $('scene').addEventListener('change', (e) => { ui.scene = e.target.value; init()
 $('grid').addEventListener('change', (e) => { ui.grid = e.target.value; auto.on = false; auto.lowered = false; init(); });
 $('view').addEventListener('change', (e) => { ui.view = Number(e.target.value); });
 $('limit').addEventListener('change', (e) => { ui.limit = Number(e.target.value); trimBodies(); });
+$('liquid').addEventListener('change', (e) => { ui.liquid = Number(e.target.value); setTool('pour'); });
 function setDamping(pct) {
   ui.damping = pct / 100;
   $('dampingOut').textContent = pct + ' %';
@@ -1570,10 +1745,11 @@ new MutationObserver(readColours).observe(document.documentElement, { attributes
 setTool('pull');
 setDamping(Number($('damping').value));
 $('limit').value = String(ui.limit);
+$('liquid').value = String(ui.liquid);
 if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
 init();
 packBodies();
-window.__demo = { stat, ui, ptr, get S() { return S; }, get bodies() { return bodies; }, get G() { return G; }, get surf() { return surf; }, init, tick, setTool, setPaused, makeBody, trimBodies, applyDamping };
+window.__demo = { stat, ui, ptr, get S() { return S; }, get bodies() { return bodies; }, get G() { return G; }, get surf() { return surf; }, init, tick, setTool, setPaused, makeBody, trimBodies, applyDamping, LIQUIDS, MIXED };
 requestAnimationFrame(frame);
 })();
 </script>
