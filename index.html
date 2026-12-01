@@ -52,7 +52,7 @@ h2 { font: 600 12px/1.3 var(--sans); letter-spacing: 0.09em; text-transform: upp
 .head { display: flex; flex-direction: column; gap: 6px; }
 .lede { margin: 0; max-width: 68ch; color: var(--muted); }
 .bar, .opts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.opts { column-gap: 16px; }
+.opts { column-gap: 14px; }
 .opts .btns { display: flex; gap: 8px; }
 button, select {
   font: 500 13px/1 var(--sans); color: var(--fg); background: transparent;
@@ -65,7 +65,7 @@ button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg)
 .tool kbd { font: 400 11px/1 var(--mono); opacity: 0.6; margin-left: 6px; }
 .sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
 .opts label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
-.opts input[type="range"] { width: 110px; accent-color: var(--accent); }
+.opts input[type="range"] { width: 96px; accent-color: var(--accent); }
 .opts output { min-width: 5ch; font-variant-numeric: tabular-nums; color: var(--fg); }
 .tank { position: relative; width: 100%; max-width: 100%; aspect-ratio: 960 / 528; background: var(--void); border: 1px solid var(--rule); }
 .tank canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
@@ -92,29 +92,6 @@ code { font: 400 0.92em var(--mono); }
     <p class="lede">The game's water solver moved from the CPU into WebGL2 shaders: the same steps, on a finer grid with many more particles and far less damping. Pull the water around, pour more in (or a lighter or a thicker liquid), drop things into it.</p>
   </header>
 
-  <div class="bar" role="toolbar" aria-label="Tools">
-    <button class="tool" data-tool="pull" aria-pressed="true">Pull<kbd>1</kbd></button>
-    <button class="tool" data-tool="pour" aria-pressed="false">Pour<kbd>2</kbd></button>
-    <select id="liquid" aria-label="Liquid to pour" title="What the Pour tool pours">
-      <option value="0">Water</option>
-      <option value="1">Light, gas-like</option>
-      <option value="2">Syrup</option>
-    </select>
-    <button class="tool" data-tool="drain" aria-pressed="false">Drain<kbd>3</kbd></button>
-    <span class="sep"></span>
-    <button class="tool" data-tool="ball" aria-pressed="false">Ball<kbd>4</kbd></button>
-    <button class="tool" data-tool="crate" aria-pressed="false">Crate<kbd>5</kbd></button>
-    <button class="tool" data-tool="plank" aria-pressed="false">Plank<kbd>6</kbd></button>
-    <button class="tool" data-tool="weight" aria-pressed="false">Weight<kbd>7</kbd></button>
-  </div>
-
-  <div class="tank">
-    <canvas id="tank" tabindex="0" aria-label="Water tank. Drag to pull the water or an object."></canvas>
-    <p class="fail" id="fail" hidden></p>
-  </div>
-
-  <div class="read" id="read"></div>
-
   <div class="opts">
     <label>Scene
       <select id="scene">
@@ -124,6 +101,7 @@ code { font: 400 0.92em var(--mono); }
         <option value="basin">Basin and lip</option>
         <option value="empty">Empty tank</option>
         <option value="dam3">Three liquids let go</option>
+        <option value="dammix">Dam break, marbled</option>
         <option value="flip">Layers upside down</option>
         <option value="vessels3">Vessels, three liquids</option>
         <option value="blobs">One rises, one sinks</option>
@@ -131,7 +109,7 @@ code { font: 400 0.92em var(--mono); }
     </label>
     <label>Grid
       <select id="grid">
-        <option value="game">8 px cells, as in the game</option>
+        <option value="game">8 px cells, the game's</option>
         <option value="fine" selected>4 px cells</option>
         <option value="finest">3 px cells</option>
       </select>
@@ -161,6 +139,29 @@ code { font: 400 0.92em var(--mono); }
       <button id="reset">Reset</button>
     </span>
   </div>
+
+  <div class="bar" role="toolbar" aria-label="Tools">
+    <button class="tool" data-tool="pull" aria-pressed="true">Pull<kbd>1</kbd></button>
+    <button class="tool" data-tool="pour" aria-pressed="false">Pour<kbd>2</kbd></button>
+    <select id="liquid" aria-label="Liquid to pour" title="What the Pour tool pours">
+      <option value="0">Water</option>
+      <option value="1">Light, gas-like</option>
+      <option value="2">Syrup</option>
+    </select>
+    <button class="tool" data-tool="drain" aria-pressed="false">Drain<kbd>3</kbd></button>
+    <span class="sep"></span>
+    <button class="tool" data-tool="ball" aria-pressed="false">Ball<kbd>4</kbd></button>
+    <button class="tool" data-tool="crate" aria-pressed="false">Crate<kbd>5</kbd></button>
+    <button class="tool" data-tool="plank" aria-pressed="false">Plank<kbd>6</kbd></button>
+    <button class="tool" data-tool="weight" aria-pressed="false">Weight<kbd>7</kbd></button>
+  </div>
+
+  <div class="tank">
+    <canvas id="tank" tabindex="0" aria-label="Water tank. Drag to pull the water or an object."></canvas>
+    <p class="fail" id="fail" hidden></p>
+  </div>
+
+  <div class="read" id="read"></div>
 
   <p class="hint"><span id="hint"></span> <span id="note"></span></p>
 
@@ -244,6 +245,7 @@ const NOTES = {
   dam: 'A column of water let go.',
   basin: 'A basin on a ledge. Fill it until it spills over the lip.',
   dam3: 'Three columns let go at once: syrup, water and the light liquid. They end in layers, the heaviest at the bottom.',
+  dammix: 'A dam of all three liquids, marbled: big blobs at the wall, finer toward the open side. Let go, it sorts itself into layers.',
   flip: 'Layers in the wrong order: the light liquid under water under syrup. They turn over.',
   vessels3: 'Syrup let go over one side, the light liquid over the other. The syrup creeps under the wall and levels out.',
   blobs: 'A pocket of the light liquid on the floor and a block of syrup dropped in: one rises, the other sinks.',
@@ -1061,9 +1063,21 @@ function sceneOf(name, dx) {
   if (name === 'basin') return { water: [[L, 312, 348, 360]], bodies: [makeWall((L + 380) / 2, 376, (380 - L) / 2, 16), makeWall(364, 330, 16, 30), makeBody('ball', 180, 290), makeBody('crate', 640, B - 18)] };
   if (name === 'empty') return { water: [], bodies: [] };
   // Scenes for the three liquids. Beside the water they hold blocks of the other two:
-  // [liquid, x0, y0, x1, y1].
+  // [liquid, x0, y0, x1, y1], where the liquid may be a function of the place.
   if (name === 'dam3') return { water: [[405, 180, 555, B]], liquids: [[2, 120, 180, 270, B], [1, 690, 180, 840, B]], bodies: [makeBody('ball', 338, B - 16), makeBody('crate', 622, B - 18)] };
-  if (name === 'flip') return { water: [[L, 320, R, 420]], liquids: [[1, L, 420, R, B], [2, L, 220, R, 320]], bodies: [makeBody('ball', 300, 200), makeBody('plank', 640, 210)] };
+  if (name === 'dammix') {
+    // One dam of all three, marbled. Two warped waves pick the liquid: big blobs at the wall
+    // and ever finer toward the free face, with more of the light one low and more syrup high.
+    const x0 = L, y0 = 120, x1 = 380;
+    const marble = (x, y) => {
+      const u = (x - x0) / (x1 - x0), v = (y - y0) / (B - y0), k = 1 + 3 * u * u;
+      const a = Math.sin(5.0 * k * u + 2.4 * Math.sin(4.1 * v + 0.7)) * Math.cos(4.6 * k * v + 1.8 * Math.sin(3.7 * u + 1.1)) + 0.5 * (v - 0.5);
+      const b = Math.sin(6.3 * k * v + 2.1 * Math.sin(5.2 * u + 2.0) + 1.3) * Math.cos(4.4 * k * u - 1.6 * Math.sin(3.3 * v)) - 0.5 * (v - 0.5);
+      return a > 0.22 ? 1 : b > 0.05 ? 2 : 0;
+    };
+    return { water: [], liquids: [[marble, x0, y0, x1, B]], bodies: [makeBody('crate', 600, B - 18), makeBody('crate', 640, B - 18), makeBody('crate', 620, B - 54), makeBody('ball', 760, B - 16)] };
+  }
+  if (name === 'flip') return { water: [[L, 320, R, 420]], liquids: [[1, L, 420, R, B], [2, L, 220, R, 320]], bodies: [] };
   if (name === 'vessels3') {
     const top = WORLD_H / 2, bottom = WORLD_H - 60, level = WORLD_H * 0.75;
     return { water: [[L, level, R, B]], liquids: [[2, 120, 150, 360, level], [1, 600, 150, 840, level]], bodies: [makeWall(WORLD_W / 2, (top + bottom) / 2, 16, (bottom - top) / 2)] };
@@ -1083,9 +1097,10 @@ function init(opts) {
   const part = new Float32Array(cap * 4).fill(0);
   for (let i = 0; i < cap; i++) { part[i * 4] = -1; part[i * 4 + 1] = -1; }
   let n = 0;
-  // opts.extra, for tests: more blocks, each of one liquid: [liquid, x0, y0, x1, y1].
+  const has = [false, false, false];         // which liquids the scene starts with
+  // opts.extra, for tests: more blocks: [liquid, x0, y0, x1, y1].
   const blocks = sc.water.map((r) => [0].concat(r)).concat(sc.liquids || [], (opts && opts.extra) || []);
-  for (const [mat, x0, y0, x1, y1] of blocks) {
+  for (const [liq, x0, y0, x1, y1] of blocks) {
     const cols = Math.max(1, Math.round((x1 - x0) / spacing)), rows = Math.max(1, Math.round((y1 - y0) / spacing));
     const sx = (x1 - x0) / cols, sy = (y1 - y0) / rows;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols && n < cap; c++) {
@@ -1093,7 +1108,8 @@ function init(opts) {
       const x = x0 + (c + 0.5) * sx + (((k * 7 + 3) % 17) / 17 - 0.5) * sx * 0.3;
       const y = y0 + (r + 0.5) * sy + (((k * 13 + 5) % 19) / 19 - 0.5) * sy * 0.3;
       if (bodies.some((b) => b.fixed && sdf(b, x, y)[0] < 0.5)) continue;
-      part[n * 4] = x; part[n * 4 + 1] = y; part[n * 4 + 2] = MATK * mat; n++;
+      const mat = typeof liq === 'function' ? liq(x, y) : liq;
+      part[n * 4] = x; part[n * 4 + 1] = y; part[n * 4 + 2] = MATK * mat; has[mat] = true; n++;
     }
   }
   const tPart = [tex32(pw, ph, part), tex32(pw, ph, part)], tAff = [tex32(pw, ph), tex32(pw, ph)];
@@ -1106,8 +1122,8 @@ function init(opts) {
     dx, nx, ny, pw, ph, cap, spacing, mass, sub: pre.sub, dtSub,
     maxVel: Math.min(1536, 0.8 * dx / dtSub), minMass: 1.3e-5 * mass,
     tPart, tAff, tRaw, tVel, tInfo, tP, tGather, tRead, tSurf, tSyr, tK, tVis, cur: 0, pcur: 0,
-    syrup: blocks.some((b) => b[0] === 2),     // the viscosity passes run only once there is syrup
-    mixed: blocks.some((b) => b[0] !== 0),     // and the pressure solve works harder once there is more than water
+    syrup: has[2],                             // the viscosity passes run only once there is syrup
+    mixed: has[1] || has[2],                   // and the pressure solve works harder once there is more than water
     fPart: [framebuffer(tPart[0], tAff[0]), framebuffer(tPart[1], tAff[1])],
     fRaw: framebuffer(tRaw), fForces: framebuffer(tVel[0], tInfo), fVel1: framebuffer(tVel[1]),
     fP: [framebuffer(tP[0]), framebuffer(tP[1])], fGather: framebuffer(tGather, tRead), fRead: framebuffer(tRead),
